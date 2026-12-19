@@ -1,5 +1,6 @@
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
+import { emitToConversationParticipants } from '../socket/conversationRooms.js';
 
 export const normalizeUnreadCounts = (counts) =>
   counts instanceof Map ? Object.fromEntries(counts) : (counts ?? {});
@@ -78,9 +79,8 @@ export const processMessageCreation = async (conversation, senderId, content, se
 
   return { message, updatedConversation };
 };
-// emit message to participants in channel
 export const emitNewMessage = (io, conversation, message) => {
-  io.to(conversation._id.toString()).emit('new-message', {
+  emitToConversationParticipants(io, conversation, 'new-message', {
     message: {
       ...message.toJSON(),
       _id: message._id.toString(),

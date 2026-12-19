@@ -1,5 +1,7 @@
 import asyncHandler from 'express-async-handler';
 import * as conversationService from '../services/conversation.service.js';
+import { io } from '../socket/index.js';
+import { emitToConversationParticipants } from '../socket/conversationRooms.js';
 import {
   createConversationSchema,
   getMessagesQuerySchema,
@@ -14,6 +16,9 @@ export const validateCreateConversation = (req, res, next) => {
 
 export const createConversation = asyncHandler(async (req, res) => {
   const conversation = await conversationService.createConversationService(req.user._id, req.body);
+  emitToConversationParticipants(io, conversation, 'conversation-created', {
+    conversationId: conversation._id.toString(),
+  });
   return res.status(201).json({ conversation });
 });
 

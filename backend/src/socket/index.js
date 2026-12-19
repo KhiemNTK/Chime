@@ -5,6 +5,7 @@ import { socketAuthMiddleware } from '../middlewares/socketMiddleware.js';
 import Conversation from '../models/Conversation.js';
 import { getUserConversationsForSocketIOService } from '../services/conversation.service.js';
 import { objectIdSchema } from '../validations/conversation.validation.js';
+import { userRoom } from './conversationRooms.js';
 
 const app = express();
 
@@ -24,6 +25,8 @@ const onlineUsers = new Map();
 io.on('connection', async (socket) => {
   const user = socket.user;
   const userId = user._id.toString();
+  await socket.join(userRoom(userId));
+  if (!socket.connected) return;
   const connections = onlineUsers.get(userId) ?? new Set();
   connections.add(socket.id);
   onlineUsers.set(userId, connections);
