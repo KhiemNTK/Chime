@@ -1,141 +1,107 @@
-import Conversation from '../models/Conversation.js';
-import { processMessageCreation, emitNewMessage } from '../utils/index.js';
 import mongoose from 'mongoose';
+import { z } from 'zod';
+import Conversation from '../models/Conversation.js';
+import { HttpError } from '../services/auth.service.js';
+import {
+  getOrCreateDirectConversation,
+  requireDirectFriendship,
+  retryDirectPairConflict,
+} from '../services/direct-conversation.service.js';
+import { objectIdSchema } from '../validations/conversation.validation.js';
+import { emitNewMessage, processMessageCreation } from '../utils/messageHelper.js';
 import { io } from '../socket/index.js';
 
+const contentSchema = z
+  .string()
+  .trim()
+  .min(1, 'Content is required')
+  .max(2000, 'Message is too long');
+const directMessageSchema = z
+  .object({
+    content: contentSchema,
+    conversationId: objectIdSchema.optional(),
+    recipientId: objectIdSchema.optional(),
+  })
+  .refine(({ conversationId, recipientId }) => conversationId || recipientId, {
+    message: 'Recipient ID or Conversation ID is required',
+  });
+const groupMessageSchema = z.object({ content: contentSchema, conversationId: objectIdSchema });
+
+const findConversationForSender = async (conversationId, type, senderId, session) => {
+  const conversation = await Conversation.findOne({
+    _id: conversationId,
+    type,
+    'participants.userId': senderId,
+  })
+    .select('+directPairKey')
+    .session(session);
+  if (!conversation)
+    throw new HttpError(404, 'Conversation not found or you are not a participant');
+  return conversation;
+};
+
 export const sendDirectMessage = async (req, res) => {
-  const { recipientId, content, conversationId } = req.body;
+  const { recipientId, conversationId, content } = directMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  if (!content?.trim()) {
-    return res.status(400).json({ message: 'Content is required' });
-  }
+  const { message, updatedConversation } = await retryDirectPairConflict(() =>
+    mongoose.connection.transaction(async (session) => {
+      if (!conversationId) {
+        await requireDirectFriendship(senderId, recipientId, session);
+        const conversation = await getOrCreateDirectConversation(senderId, recipientId, session);
+        return processMessageCreation(conversation, senderId, content, session);
+      }
 
-  if (content.length > 2000) {
-    return res.status(400).json({ message: 'Message is too long' });
-  }
-
-  if (!conversationId && !recipientId) {
-    return res.status(400).json({ message: 'Recipient ID or Conversation ID is required' });
-  }
-
-  if (!conversationId && senderId.toString() === recipientId?.toString()) {
-    return res.status(400).json({ message: 'Cannot send message to yourself' });
-  }
-
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    let conversation;
-
-    if (conversationId) {
-      conversation = await Conversation.findOne({
-        _id: conversationId,
-        'participants.userId': senderId,
-      }).session(session);
-    } else {
-      conversation = await Conversation.findOneAndUpdate(
-        {
-          type: 'direct',
-          participants: { $size: 2 },
-          'participants.userId': { $all: [senderId, recipientId] },
-        },
-        {
-          $setOnInsert: {
-            type: 'direct',
-            participants: [
-              { userId: senderId, joinedAt: new Date() },
-              { userId: recipientId, joinedAt: new Date() },
-            ],
-            unreadCounts: {},
-          },
-        },
-        { upsert: true, new: true, setDefaultsOnInsert: true, session },
+      const conversation = await findConversationForSender(
+        conversationId,
+        'direct',
+        senderId,
+        session,
       );
-    }
+      const otherParticipant = conversation.participants.find(
+        ({ userId }) => !userId.equals(senderId),
+      );
+      if (conversation.participants.length !== 2 || !otherParticipant) {
+        throw new HttpError(409, 'Invalid direct conversation');
+      }
+      const actualRecipientId = otherParticipant.userId.toString();
+      if (recipientId && recipientId !== actualRecipientId) {
+        throw new HttpError(400, 'Recipient does not match the conversation');
+      }
+      await requireDirectFriendship(senderId, actualRecipientId, session);
+      if (!conversation.directPairKey) {
+        const canonical = await getOrCreateDirectConversation(senderId, actualRecipientId, session);
+        if (!canonical._id.equals(conversation._id)) {
+          throw new HttpError(
+            409,
+            'This direct conversation has been replaced. Reload conversations.',
+          );
+        }
+      }
+      return processMessageCreation(conversation, senderId, content, session);
+    }),
+  );
 
-    if (!conversation) {
-      await session.abortTransaction();
-      return res
-        .status(404)
-        .json({ message: 'Conversation not found or you are not a participant' });
-    }
-
-    const { message, updatedConversation } = await processMessageCreation(
-      conversation,
-      senderId,
-      content,
-      session,
-    );
-
-    await session.commitTransaction();
-    emitNewMessage(io, updatedConversation, message);
-
-    return res.status(201).json({ message });
-  } catch (error) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-
-    console.error('Error sending direct message', error);
-    return res.status(500).json({ message: 'Internal server error' });
-  } finally {
-    session.endSession();
-  }
+  emitNewMessage(io, updatedConversation, message);
+  return res.status(201).json({ message });
 };
 
 export const sendGroupMessage = async (req, res) => {
-  const { conversationId, content } = req.body;
+  const { conversationId, content } = groupMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  if (!content?.trim()) {
-    return res.status(400).json({ message: 'Content is required' });
-  }
+  const { message, updatedConversation } = await mongoose.connection.transaction(
+    async (session) => {
+      const conversation = await findConversationForSender(
+        conversationId,
+        'group',
+        senderId,
+        session,
+      );
+      return processMessageCreation(conversation, senderId, content, session);
+    },
+  );
 
-  if (content.length > 2000) {
-    return res.status(400).json({ message: 'Message is too long' });
-  }
-
-  if (!conversationId) {
-    return res.status(400).json({ message: 'Conversation ID is required' });
-  }
-
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    const conversation = await Conversation.findOne({
-      _id: conversationId,
-      'participants.userId': senderId,
-    }).session(session);
-
-    if (!conversation) {
-      await session.abortTransaction();
-      return res
-        .status(404)
-        .json({ message: 'Conversation not found or you are not a participant' });
-    }
-
-    const { message, updatedConversation } = await processMessageCreation(
-      conversation,
-      senderId,
-      content,
-      session,
-    );
-
-    await session.commitTransaction();
-    emitNewMessage(io, updatedConversation, message);
-
-    return res.status(201).json({ message });
-  } catch (error) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-
-    console.error('Error sending group message', error);
-    return res.status(500).json({ message: 'Internal server error' });
-  } finally {
-    session.endSession();
-  }
+  emitNewMessage(io, updatedConversation, message);
+  return res.status(201).json({ message });
 };

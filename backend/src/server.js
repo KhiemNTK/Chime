@@ -13,6 +13,7 @@ import swaggerUi from 'swagger-ui-express';
 import fs from 'fs';
 import { app, server } from './socket/index.js';
 import { globalErrorHandler } from './middlewares/errorHandler.js';
+import Conversation from './models/Conversation.js';
 
 //const app = express();
 const PORT = process.env.PORT || 5001;
@@ -46,8 +47,14 @@ app.use('/api/conversations', conversationRoute);
 app.use(globalErrorHandler);
 
 // Database connection
-connectDB().then(() => {
-  server.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
+connectDB()
+  .then(() => Conversation.createIndexes())
+  .then(() => {
+    server.listen(PORT, () => {
+      console.log(`Server is running on port ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error('Error preparing conversation indexes', error);
+    process.exit(1);
   });
-});

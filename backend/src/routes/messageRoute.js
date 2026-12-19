@@ -1,10 +1,9 @@
-import express from "express";
-import { sendDirectMessage, sendGroupMessage } from "../controllers/messageController.js";
-import { checkFriendship } from "../middlewares/friendMiddleware.js";
+import express from 'express';
+import { sendDirectMessage, sendGroupMessage } from '../controllers/messageController.js';
 
 const router = express.Router();
 
-router.post("/direct",checkFriendship, sendDirectMessage);
-router.post("/group", sendGroupMessage);
+router.post('/direct', sendDirectMessage);
+router.post('/group', sendGroupMessage);
 
 export default router;

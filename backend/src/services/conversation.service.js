@@ -3,6 +3,11 @@ import Message from '../models/Message.js';
 import { io } from '../socket/index.js';
 import { HttpError } from './auth.service.js';
 import { formatLastMessage, normalizeUnreadCounts } from '../utils/messageHelper.js';
+import {
+  getOrCreateDirectConversation,
+  requireDirectFriendship,
+  retryDirectPairConflict,
+} from './direct-conversation.service.js';
 
 export const createConversationService = async (userId, data) => {
   const { type, name, memberIds } = data;
@@ -15,25 +20,14 @@ export const createConversationService = async (userId, data) => {
   let conversation;
 
   if (type === 'direct') {
-    if (validMemberIds.length === 0) {
-      throw new HttpError(400, 'Cannot create conversation with yourself');
+    if (validMemberIds.length !== 1) {
+      throw new HttpError(400, 'A direct conversation requires exactly one other member');
     }
-    const participantId = validMemberIds[0];
-
-    conversation = await Conversation.findOne({
-      type: 'direct',
-      participants: { $size: 2 },
-      'participants.userId': { $all: [userId, participantId] },
-    });
-
-    if (!conversation) {
-      conversation = new Conversation({
-        type: 'direct',
-        participants: [{ userId }, { userId: participantId }],
-        lastMessageAt: new Date(),
-      });
-      await conversation.save();
-    }
+    const [participantId] = validMemberIds;
+    await requireDirectFriendship(userId, participantId);
+    conversation = await retryDirectPairConflict(() =>
+      getOrCreateDirectConversation(userId, participantId),
+    );
   } else if (type === 'group') {
     if (validMemberIds.length < 2) {
       throw new HttpError(400, 'Group must have at least two members');
@@ -74,6 +68,7 @@ export const getConversationsService = async (userId) => {
   const conversations = await Conversation.find({
     'participants.userId': userId,
   })
+    .select('+directPairKey')
     .sort({ lastMessageAt: -1, updatedAt: -1 })
     .populate([
       {
@@ -98,7 +93,7 @@ export const getConversationsService = async (userId) => {
     return true;
   });
 
-  const formatted = validConversations.map((convo) => {
+  const formatted = validConversations.map(({ directPairKey, ...convo }) => {
     const participants = (convo.participants || []).map((p) => ({
       _id: p.userId?._id,
       displayName: p.userId?.displayName ?? null,
@@ -108,6 +103,7 @@ export const getConversationsService = async (userId) => {
 
     return {
       ...convo,
+      ...(convo.type === 'direct' && { isPrimaryDirect: !!directPairKey }),
       lastMessage: convo.lastMessage && {
         ...convo.lastMessage,
         ...formatLastMessage(convo.lastMessage),

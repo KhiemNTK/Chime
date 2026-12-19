@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import mongoose from 'mongoose';
 
-export const objectIdSchema = z.string().refine((val) => mongoose.Types.ObjectId.isValid(val), {
-  message: 'Invalid ID format',
-});
+export const objectIdSchema = z
+  .string()
+  .refine((val) => mongoose.Types.ObjectId.isValid(val), {
+    message: 'Invalid ID format',
+  })
+  .transform((val) => val.toLowerCase());
 
 export const createConversationSchema = z
   .object({
