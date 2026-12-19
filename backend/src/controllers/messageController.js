@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import Conversation from '../models/Conversation.js';
+import Message from '../models/Message.js';
 import { HttpError } from '../services/auth.service.js';
 import {
   getOrCreateDirectConversation,
@@ -16,16 +17,23 @@ const contentSchema = z
   .trim()
   .min(1, 'Content is required')
   .max(2000, 'Message is too long');
+const messageFields = {
+  content: contentSchema,
+  clientMessageId: z
+    .uuidv4()
+    .transform((id) => id.toLowerCase())
+    .optional(),
+};
 const directMessageSchema = z
   .object({
-    content: contentSchema,
+    ...messageFields,
     conversationId: objectIdSchema.optional(),
     recipientId: objectIdSchema.optional(),
   })
   .refine(({ conversationId, recipientId }) => conversationId || recipientId, {
     message: 'Recipient ID or Conversation ID is required',
   });
-const groupMessageSchema = z.object({ content: contentSchema, conversationId: objectIdSchema });
+const groupMessageSchema = z.object({ ...messageFields, conversationId: objectIdSchema });
 
 const findConversationForSender = async (conversationId, type, senderId, session) => {
   const conversation = await Conversation.findOne({
@@ -40,23 +48,46 @@ const findConversationForSender = async (conversationId, type, senderId, session
   return conversation;
 };
 
-const sendMessage = async (res, senderId, content, resolveConversation) => {
-  const { message, updatedConversation } = await retryDirectPairConflict(() =>
-    mongoose.connection.transaction(async (session) => {
-      const conversation = await resolveConversation(session);
-      return processMessageCreation(conversation, senderId, content, session);
-    }),
-  );
+const sendMessage = async (res, senderId, { content, clientMessageId }, resolveConversation) => {
+  const save = () =>
+    retryDirectPairConflict(() =>
+      mongoose.connection.transaction(async (session) => {
+        const conversation = await resolveConversation(session);
+        if (clientMessageId) {
+          const existing = await Message.findOne({
+            conversationId: conversation._id,
+            senderId,
+            clientMessageId,
+          }).session(session);
+          if (existing) {
+            if (existing.content !== content) {
+              throw new HttpError(
+                409,
+                'This message ID has already been used for different content',
+              );
+            }
+            return { message: existing, updatedConversation: null };
+          }
+        }
+        return processMessageCreation(conversation, senderId, content, session, clientMessageId);
+      }),
+    );
+
+  const { message, updatedConversation } = await save().catch((error) => {
+    if (error.code !== 11000 || !error.keyPattern?.clientMessageId) throw error;
+    return save();
+  });
+  if (!updatedConversation) return res.status(200).json({ message });
 
   emitNewMessage(io, updatedConversation, message);
   return res.status(201).json({ message });
 };
 
 export const sendDirectMessage = async (req, res) => {
-  const { recipientId, conversationId, content } = directMessageSchema.parse(req.body);
+  const { recipientId, conversationId, ...message } = directMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  return sendMessage(res, senderId, content, async (session) => {
+  return sendMessage(res, senderId, message, async (session) => {
     if (!conversationId) {
       await requireDirectFriendship(senderId, recipientId, session);
       return getOrCreateDirectConversation(senderId, recipientId, session);
@@ -93,10 +124,10 @@ export const sendDirectMessage = async (req, res) => {
 };
 
 export const sendGroupMessage = async (req, res) => {
-  const { conversationId, content } = groupMessageSchema.parse(req.body);
+  const { conversationId, ...message } = groupMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  return sendMessage(res, senderId, content, (session) =>
+  return sendMessage(res, senderId, message, (session) =>
     findConversationForSender(conversationId, 'group', senderId, session),
   );
 };

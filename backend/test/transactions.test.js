@@ -6,6 +6,8 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { sendGroupMessage } from '../src/controllers/messageController.js';
+import { createConversation } from '../src/controllers/conversationController.js';
+import { io } from '../src/socket/index.js';
 import { connectDB } from '../src/libs/db.js';
 import Conversation from '../src/models/Conversation.js';
 import Friend from '../src/models/Friend.js';
@@ -307,6 +309,89 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       assert.equal((await call('/users/search?username=receiver', sender)).data.user, null);
     },
   );
+
+  await t.test(
+    'opening a direct conversation twice returns its canonical ID and public summary',
+    async () => {
+      const pair = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
+      await User.create(
+        pair.map((_id, index) => ({
+          _id,
+          username: `direct-open-${index}`,
+          email: `direct-open-${index}@example.test`,
+          displayName: `Direct fixture ${index}`,
+          hashedPassword: 'fixture-hash',
+        })),
+      );
+      await Friend.create({
+        userA: pair[0],
+        userB: pair[1],
+        requester: pair[0],
+        status: 'accepted',
+      });
+      const open = () =>
+        createConversation(
+          { user: { _id: pair[0] }, body: { type: 'direct', memberIds: [String(pair[1])] } },
+          {
+            status(code) {
+              assert.equal(code, 201);
+              return this;
+            },
+            json(body) {
+              return body.conversation;
+            },
+          },
+        );
+      const [firstOpen, secondOpen] = await Promise.all([open(), open()]);
+      assert.ok(firstOpen._id.equals(secondOpen._id));
+      assert.equal(firstOpen.isPrimaryDirect, true);
+      assert.equal(firstOpen.directPairKey, undefined);
+      assert.deepEqual(
+        firstOpen.participants.map(({ displayName }) => displayName),
+        ['Direct fixture 0', 'Direct fixture 1'],
+      );
+    },
+  );
+
+  await t.test('retrying one send saves and broadcasts it once', async (caseTest) => {
+    const group = await Conversation.create({
+      type: 'group',
+      group: { name: 'Retry fixture', createdBy: first },
+      participants: [first, second, third].map((userId) => ({ userId })),
+    });
+    const emit = caseTest.mock.fn();
+    caseTest.mock.method(io, 'to', () => ({ emit }));
+    const clientMessageId = randomUUID();
+    const send = (senderId, content, id = clientMessageId) => {
+      let code;
+      return sendGroupMessage(
+        {
+          user: { _id: senderId },
+          body: { conversationId: String(group._id), clientMessageId: id, content },
+        },
+        {
+          status(value) {
+            code = value;
+            return this;
+          },
+          json({ message }) {
+            return { code, message };
+          },
+        },
+      );
+    };
+    const attempts = await Promise.all([send(first, 'One message'), send(first, 'One message')]);
+    assert.deepEqual(attempts.map((item) => item.code).sort(), [200, 201]);
+    assert.ok(attempts[0].message._id.equals(attempts[1].message._id));
+    assert.equal(await Message.countDocuments({ conversationId: group._id }), 1);
+    assert.equal(emit.mock.callCount(), 1);
+    assert.equal((await Conversation.findById(group._id)).unreadCounts.get(String(third)), 1);
+    assert.equal((await send(first, 'One message', clientMessageId.toUpperCase())).code, 200);
+    await assert.rejects(send(first, 'Edited message'), { status: 409 });
+    assert.equal((await send(second, 'Another sender')).code, 201);
+    assert.equal(await Message.countDocuments({ conversationId: group._id }), 2);
+    assert.equal(emit.mock.callCount(), 2);
+  });
 
   await t.test('existing refresh tokens migrate once without invalidating the cookie', async () => {
     process.env.ACCESS_TOKEN_SECRET = 'test-only-signing-key';

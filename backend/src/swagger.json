@@ -288,7 +288,11 @@
         "tags": [
           "Messages"
         ],
-        "responses": {},
+        "responses": {
+          "201": { "description": "Message saved" },
+          "200": { "description": "Existing message returned for the same clientMessageId" },
+          "409": { "description": "clientMessageId already used for different content" }
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -297,6 +301,14 @@
                 "properties": {
                   "recipientId": {
                     "type": "string"
+                  },
+                  "conversationId": {
+                    "type": "string"
+                  },
+                  "clientMessageId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Reuse the same ID when retrying a send"
                   },
                   "content": {
                     "type": "string"
@@ -314,7 +326,9 @@
         "tags": [
           "Conversations"
         ],
-        "responses": {},
+        "responses": {
+          "201": { "description": "Normalized conversation summary. Direct conversations are reused when they already exist." }
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -422,7 +436,11 @@
         "tags": [
           "Messages"
         ],
-        "responses": {},
+        "responses": {
+          "201": { "description": "Message saved" },
+          "200": { "description": "Existing message returned for the same clientMessageId" },
+          "409": { "description": "clientMessageId already used for different content" }
+        },
         "requestBody": {
           "content": {
             "application/json": {
@@ -431,6 +449,11 @@
                 "properties": {
                   "conversationId": {
                     "type": "string"
+                  },
+                  "clientMessageId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Reuse the same ID when retrying a send"
                   },
                   "content": {
                     "type": "string"

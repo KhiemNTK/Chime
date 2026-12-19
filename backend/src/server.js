@@ -18,6 +18,7 @@ import { globalErrorHandler } from './middlewares/errorHandler.js';
 import Conversation from './models/Conversation.js';
 import Friend from './models/Friend.js';
 import FriendRequest from './models/FriendRequest.js';
+import Message from './models/Message.js';
 import Session from './models/Session.js';
 import { migrateLegacyRefreshTokens } from './services/session.service.js';
 
@@ -74,7 +75,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => shutdown(
 async function start() {
   await connectDB();
   await Promise.all(
-    [Conversation, Friend, FriendRequest, Session].map((model) => model.createIndexes()),
+    [Conversation, Friend, FriendRequest, Message, Session].map((model) => model.createIndexes()),
   );
   await migrateLegacyRefreshTokens();
   if (lifecycle.stopping) return;

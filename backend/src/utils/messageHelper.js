@@ -56,13 +56,20 @@ export const updateConversationAfterCreateMessage = (message, senderId, particip
 export const getSortedIds = (id1, id2) => (id1 > id2 ? [id2, id1] : [id1, id2]);
 
 // Utility to process message creation
-export const processMessageCreation = async (conversation, senderId, content, session) => {
+export const processMessageCreation = async (
+  conversation,
+  senderId,
+  content,
+  session,
+  clientMessageId,
+) => {
   const [message] = await Message.create(
     [
       {
         conversationId: conversation._id,
         senderId,
         content,
+        clientMessageId,
       },
     ],
     { session },
