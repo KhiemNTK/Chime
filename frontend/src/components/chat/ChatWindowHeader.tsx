@@ -15,7 +15,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
 
     let otherUser;
 
-    chat = chat ?? conversations.find((c) => c._id === activeConversationId);
+    chat = chat ?? conversations.find((c) => c._id?.toString() === activeConversationId?.toString());
 
     if (!chat) {
         return (

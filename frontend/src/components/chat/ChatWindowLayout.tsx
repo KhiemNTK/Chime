@@ -1,4 +1,5 @@
 import { useChatStore } from "@/stores/useChatStore";
+import { useAuthStore } from "@/stores/useAuthStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import { SidebarInset } from "../ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
@@ -11,28 +12,30 @@ const ChatWindowLayout = () => {
   const {
     activeConversationId,
     conversations,
+    messages,
     messageLoading: loading,
     markAsSeen,
   } = useChatStore();
+  const userId = useAuthStore((state) => state.user?._id);
 
   const selectedConvo =
     conversations.find((c) => c._id === activeConversationId) ?? null;
+  const lastMessage = activeConversationId && messages[activeConversationId]?.items.at(-1);
+  const unreadCount = userId ? selectedConvo?.unreadCounts?.[userId] ?? 0 : 0;
+  const alreadySeen = selectedConvo?.seenBy?.some(
+    (reader) => (typeof reader === "string" ? reader : reader._id) === userId,
+  );
+  const visibleMessageId =
+    !loading && userId && lastMessage && lastMessage._id === selectedConvo?.lastMessage?._id &&
+    (unreadCount > 0 || (!lastMessage.isOwn && !alreadySeen))
+      ? lastMessage._id
+      : undefined;
 
   useEffect(() => {
-    if (!selectedConvo) {
-      return;
+    if (activeConversationId && visibleMessageId) {
+      void markAsSeen(activeConversationId, visibleMessageId);
     }
-
-    const markSeen = async () => {
-      try {
-        await markAsSeen();
-      } catch (error) {
-        console.error("Error while markSeen", error);
-      }
-    };
-
-    markSeen();
-  }, [markAsSeen, selectedConvo]);
+  }, [activeConversationId, markAsSeen, visibleMessageId]);
 
   if (!selectedConvo) {
     return <ChatWelcomeScreen />;

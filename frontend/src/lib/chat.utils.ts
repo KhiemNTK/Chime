@@ -48,7 +48,7 @@ export const appendMessage = (
       ...current,
       items: [...items, message],
       hasMore: current?.hasMore ?? false,
-      nextCursor: current?.nextCursor ?? null,
+      nextCursor: current?.nextCursor,
     },
   };
 };
@@ -67,7 +67,7 @@ export const buildLastMessagePatch = (
     sender: { _id: userId, displayName, avatarUrl },
   },
   lastMessageAt: savedMessage.createdAt,
-  seenBy: [],
+  seenBy: [userId],
 });
 
 export const filterValidConversations = <T extends  Conversation>(c: T) =>
@@ -84,8 +84,12 @@ export const updateMessageState = (state: ChatState, savedMessage: Message, conv
 
   return {
     messages: appendMessage(state.messages, convoId, messageWithOwn),
-    conversations: state.conversations.map((c) =>
-      c._id === convoId ? { ...c, ...lastMessagePatch } : c
-    ),
+    conversations: state.conversations.map((conversation) => {
+      if (conversation._id !== convoId || conversation.lastMessage?._id === savedMessage._id ||
+          conversation.lastMessageAt > savedMessage.createdAt) {
+        return conversation;
+      }
+      return { ...conversation, ...lastMessagePatch };
+    }),
   };
 };

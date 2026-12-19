@@ -1,7 +1,7 @@
 import { useChatStore } from "@/stores/useChatStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import MessageItem from "./MessageItem";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
 
 const ChatWindowBody = () => {
@@ -21,13 +21,11 @@ const ChatWindowBody = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // seen status — derived from selectedConvo, no effect needed
-  const lastMessageStatus = useMemo<"delivered" | "seen">(() => {
-    const lastMessage = selectedConvo?.lastMessage;
-    if (!lastMessage) return "delivered";
-    const seenBy = selectedConvo?.seenBy ?? [];
-    return seenBy.length > 0 ? "seen" : "delivered";
-  }, [selectedConvo]);
+  const latestMessage = reversedMessages[0];
+  const lastMessageStatus = latestMessage && selectedConvo?.seenBy?.some((reader) => {
+    const readerId = typeof reader === "string" ? reader : reader._id;
+    return readerId !== latestMessage.senderId;
+  }) ? "seen" : "delivered";
 
   // scroll to bottom when load convo or new message is added
   useLayoutEffect(() => {

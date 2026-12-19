@@ -19,22 +19,30 @@ const MessageItem = ({
   selectedConvo,
   lastMessageStatus,
 }: MessageItemProps) => {
-  const prev = index + 1 < messages.length ? messages[index + 1] : undefined;
+  // messages is ordered newest at index 0, oldest at the end.
+  const prev = index + 1 < messages.length ? messages[index + 1] : undefined; // older message
+  const next = index > 0 ? messages[index - 1] : undefined; // newer message
 
   const isShowTime =
-    index === 0 ||
+    !prev ||
     new Date(message.createdAt).getTime() -
-      new Date(prev?.createdAt || 0).getTime() >
+      new Date(prev.createdAt).getTime() >
       300000; // 5 minutes
 
-  const isGroupBreak = isShowTime || message.senderId !== prev?.senderId;
+  const nextIsShowTime =
+    !!next &&
+    new Date(next.createdAt).getTime() -
+      new Date(message.createdAt).getTime() >
+      300000;
+
+  const isGroupBreak = !next || next.senderId !== message.senderId || nextIsShowTime;
 
   const participant = selectedConvo.participants.find(
     (p: Participant) => p._id.toString() === message.senderId.toString()
   );
 
   return (
-    <>
+    <div className="flex flex-col w-full">
       {/* time */}
       {isShowTime && (
         <span className="flex justify-center text-xs text-muted-foreground px-1">
@@ -78,7 +86,7 @@ const MessageItem = ({
           </Card>
 
           {/* seen/ delivered */}
-          {message.isOwn && message._id === selectedConvo.lastMessage?._id && (
+          {message.isOwn && message._id?.toString() === selectedConvo.lastMessage?._id?.toString() && (
             <Badge
               variant="outline"
               className={cn(
@@ -93,7 +101,7 @@ const MessageItem = ({
           )}
         </div>
       </div>
-    </>
+    </div>
   );
 };
 

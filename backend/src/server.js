@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import express from 'express';
-import dotenv from 'dotenv';
 import { connectDB } from './libs/db.js';
 import authRoute from './routes/authRoute.js';
 import cookieParser from 'cookie-parser';
@@ -13,7 +13,6 @@ import swaggerUi from 'swagger-ui-express';
 import fs from 'fs';
 import { app, server } from './socket/index.js';
 import { globalErrorHandler } from './middlewares/errorHandler.js';
-dotenv.config();
 
 //const app = express();
 const PORT = process.env.PORT || 5001;
@@ -25,7 +24,7 @@ app.use(
   cors({
     origin: process.env.CLIENT_URL,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   }),
 );

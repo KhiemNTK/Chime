@@ -62,10 +62,15 @@ export const sendDirectMessage = async (req, res) => {
         .json({ message: 'Conversation not found or you are not a participant' });
     }
 
-    const message = await processMessageCreation(conversation, senderId, content, session);
+    const { message, updatedConversation } = await processMessageCreation(
+      conversation,
+      senderId,
+      content,
+      session,
+    );
 
     await session.commitTransaction();
-    emitNewMessage(io, conversation, message);
+    emitNewMessage(io, updatedConversation, message);
 
     return res.status(201).json({ message });
   } catch (error) {
@@ -112,10 +117,15 @@ export const sendGroupMessage = async (req, res) => {
         .json({ message: 'Conversation not found or you are not a participant' });
     }
 
-    const message = await processMessageCreation(conversation, senderId, content, session);
+    const { message, updatedConversation } = await processMessageCreation(
+      conversation,
+      senderId,
+      content,
+      session,
+    );
 
     await session.commitTransaction();
-    emitNewMessage(io, conversation, message);
+    emitNewMessage(io, updatedConversation, message);
 
     return res.status(201).json({ message });
   } catch (error) {

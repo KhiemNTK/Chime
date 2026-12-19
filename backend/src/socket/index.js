@@ -2,7 +2,9 @@ import { Server } from 'socket.io';
 import http from 'http';
 import express from 'express';
 import { socketAuthMiddleware } from '../middlewares/socketMiddleware.js';
-import { getUserConversationsForSocketIO } from '../controllers/conversationController.js';
+import Conversation from '../models/Conversation.js';
+import { getUserConversationsForSocketIOService } from '../services/conversation.service.js';
+import { objectIdSchema } from '../validations/conversation.validation.js';
 
 const app = express();
 
@@ -21,24 +23,35 @@ const onlineUsers = new Map();
 
 io.on('connection', async (socket) => {
   const user = socket.user;
-  onlineUsers.set(user._id, socket.id);
-  io.emit('online-user', Array.from(onlineUsers.keys()));
-
-  const conversationIds = await getUserConversationsForSocketIO(user._id);
-  conversationIds.forEach((id) => {
-    socket.join(id);
-  });
-
-  socket.on('join-conversation', (conversationId) => {
-    socket.join(conversationId);
-  });
-
-  socket.join(user._id.toString());
+  const userId = user._id.toString();
+  const connections = onlineUsers.get(userId) ?? new Set();
+  connections.add(socket.id);
+  onlineUsers.set(userId, connections);
 
   socket.on('disconnect', () => {
-    onlineUsers.delete(user._id);
-    io.emit('online-user', Array.from(onlineUsers.keys()));
+    connections.delete(socket.id);
+    if (connections.size === 0) onlineUsers.delete(userId);
+    io.emit('online-users', Array.from(onlineUsers.keys()));
   });
+
+  socket.on('join-conversation', async (conversationId) => {
+    if (!objectIdSchema.safeParse(conversationId).success || socket.rooms.has(conversationId))
+      return;
+
+    try {
+      const isParticipant = await Conversation.exists({
+        _id: conversationId,
+        'participants.userId': user._id,
+      });
+      if (isParticipant && socket.connected) await socket.join(conversationId);
+    } catch (error) {
+      console.error('Error joining conversation', error);
+    }
+  });
+
+  io.emit('online-users', Array.from(onlineUsers.keys()));
+  const conversationIds = await getUserConversationsForSocketIOService(user._id);
+  if (socket.connected) await socket.join(conversationIds);
 });
 
 export { io, app, server };

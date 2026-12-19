@@ -328,13 +328,51 @@
         "responses": {}
       }
     },
-    "/conversations/69970a20a32b6c9589bb337c/messages": {
+    "/conversations/{conversationId}/messages": {
+      "parameters": [
+        { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
       "get": {
         "summary": "GetMessage",
         "tags": [
           "Conversations"
         ],
-        "responses": {}
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Message history and next cursor" },
+          "400": { "description": "Invalid conversation ID, cursor, or limit" },
+          "403": { "description": "Conversation membership required" }
+        }
+      }
+    },
+    "/conversations/{conversationId}/seen": {
+      "patch": {
+        "summary": "Mark the latest displayed message as seen",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "lastMessageId": { "type": "string", "description": "ID of the last displayed message" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Read receipt if the displayed message is still current" },
+          "400": { "description": "Invalid conversation or message ID" },
+          "403": { "description": "Conversation membership required" },
+          "404": { "description": "Conversation not found" }
+        }
       }
     },
     "/messages/group": {

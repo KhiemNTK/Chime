@@ -35,10 +35,10 @@ export function SignInForm({
     const { username, password } = data;
     // Call signIn for signin
     await signIn(username, password);
-    const currentUser = useAuthStore.getState().user; 
-    
+    const currentUser = useAuthStore.getState().user;
+
     if (currentUser) {
-       navigate("/");
+      navigate("/");
     }
   };
 

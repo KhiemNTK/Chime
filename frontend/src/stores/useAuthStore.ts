@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { authService } from "@/services/authService";
 import type { AuthState } from "@/types/store";
 import { persist } from "zustand/middleware";
-import { useChatStore } from "./useChatStore";
 import { useThemeStore } from "./useThemeStore";
 
 export const useAuthStore = create<AuthState>()(
@@ -52,7 +51,6 @@ export const useAuthStore = create<AuthState>()(
           get().setAccessToken(accessToken);
 
           await get().fetchMe();
-          useChatStore.getState().fetchConversations();
           toast.success("Signed in successfully!");
         } catch (error) {
           console.error(error);

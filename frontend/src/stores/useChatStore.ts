@@ -1,10 +1,10 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ChatState } from "@/types/store";
-
+import { useSocketStore } from "./useSocketStore";
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import { deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
+import { appendMessage, deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
 
 
 export const useChatStore = create<ChatState>()(
@@ -28,15 +28,24 @@ export const useChatStore = create<ChatState>()(
         }),
 
       fetchConversations: async () => {
+        if (get().convoLoading) return;
+
         try {
           set({ convoLoading: true });
           const { conversations } = await chatService.fetchConversations();
           const deduped = deduplicateDirectConversations(conversations);
-
+          const validConvos = deduped.filter(filterValidConversations);
           set({
-            conversations: deduped.filter(filterValidConversations),
+            conversations: validConvos,
             convoLoading: false
           });
+
+          const socket = useSocketStore.getState().socket;
+          if (socket) {
+            validConvos.forEach((c) => {
+              socket.emit("join-conversation", c._id);
+            });
+          }
         } catch (error) {
           console.error("Failed to fetch conversations", error);
           set({ convoLoading: false });
@@ -55,7 +64,7 @@ export const useChatStore = create<ChatState>()(
         // null cursor means no more pages
         if (current?.nextCursor === null) return;
 
-        const nextCursor = current?.nextCursor || "";
+        const nextCursor = current?.nextCursor;
 
         set({ messageLoading: true });
 
@@ -97,31 +106,34 @@ export const useChatStore = create<ChatState>()(
         }
       },
 
-      markAsSeen: async () => {
+      markAsSeen: async (conversationId, lastMessageId) => {
         try {
-          const { user } = useAuthStore.getState();
-          const { activeConversationId, conversations } = get();
-
-          if (!activeConversationId || !user) return;
-
-          const convo = conversations.find(
-            (c) => c._id === activeConversationId
-          );
-
-          if (!convo || (convo.unreadCounts?.[user._id] ?? 0) === 0) return;
-
-          await chatService.markAsSeen(activeConversationId);
-
-          set((state) => ({
-            conversations: state.conversations.map((c) =>
-              c._id === activeConversationId
-                ? { ...c, unreadCounts: { ...c.unreadCounts, [user._id]: 0 } }
-                : c
-            ),
-          }));
+          const receipt = await chatService.markAsSeen(conversationId, lastMessageId);
+          if (receipt) get().applyReadReceipt(receipt);
         } catch (error) {
           console.error("Error when calling markAsSeen in store", error);
         }
+      },
+
+      applyReadReceipt: ({ conversationId, lastMessageId, unreadCounts, seenBy }) => {
+        set((state) => ({
+          conversations: state.conversations.map((conversation) => {
+            if (conversation._id !== conversationId || conversation.lastMessage?._id !== lastMessageId) {
+              return conversation;
+            }
+
+            // For the same message, read receipts can only add readers and clear counts.
+            const readers = new Set((conversation.seenBy ?? []).map(
+              (reader) => typeof reader === "string" ? reader : reader._id,
+            ));
+            const counts = { ...conversation.unreadCounts };
+            for (const reader of seenBy) {
+              readers.add(reader);
+              if (unreadCounts[reader] === 0) counts[reader] = 0;
+            }
+            return { ...conversation, seenBy: [...readers], unreadCounts: counts };
+          }),
+        }));
       },
 
       sendDirectMessage: async (recipientId, content, imgUrl) => {
@@ -166,53 +178,34 @@ export const useChatStore = create<ChatState>()(
       },
 
       addMessage: async (message) => {
-        try {
-          const { user } = useAuthStore.getState();
-          const { fetchMessages } = get();
+        const { user } = useAuthStore.getState();
+        const convoId = message.conversationId;
+        const { messages, fetchMessages } = get();
+        if (!messages[convoId]) await fetchMessages(convoId);
 
-          message.isOwn = message.senderId === user?._id;
-          const convoId = message.conversationId;
-
-          // if its the first message
-          let prevItems = get().messages[convoId]?.items ?? [];
-          if (prevItems.length === 0) {
-            await fetchMessages(message.conversationId);
-            prevItems = get().messages[convoId]?.items ?? [];
-          }
-
-          set((state) => {
-            const currentItems = state.messages[convoId]?.items ?? [];
-            if (currentItems.some((m) => m._id === message._id)) {
-              return state;
-            }
-            return {
-              messages: {
-                ...state.messages,
-                [convoId]: {
-                  items: [...currentItems, message],
-                  hasMore: state.messages[convoId]?.hasMore ?? false,
-                  nextCursor: state.messages[convoId]?.nextCursor ?? undefined,
-                }
-              }
-            }
-          })
-
-        } catch (error) {
-          console.error("Error when adding message", error);
-        }
-
+        const receivedMessage = { ...message, isOwn: message.senderId === user?._id };
+        set((state) => {
+          const updated = appendMessage(state.messages, convoId, receivedMessage);
+          return updated === state.messages ? state : { messages: updated };
+        });
       },
 
       updateConversation: (conversation) => {
         set((state) => ({
-          conversations: state.conversations.map((c) => c._id === conversation._id ? { ...c, ...conversation } : c)
+          conversations: state.conversations.map((current) => {
+            if (current._id !== conversation._id ||
+                (conversation.lastMessageAt && current.lastMessageAt > conversation.lastMessageAt)) {
+              return current;
+            }
+            return { ...current, ...conversation };
+          }),
         }));
       },
 
       addConvo: (convo) => {
         set((state) => {
           const exists = state.conversations.some(
-            (c) => c._id === convo._id
+            (c) => c._id?.toString() === convo._id?.toString()
           );
 
           return {

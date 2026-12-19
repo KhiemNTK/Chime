@@ -1,6 +1,25 @@
 import Message from '../models/Message.js';
 import Conversation from '../models/Conversation.js';
 
+export const normalizeUnreadCounts = (counts) =>
+  counts instanceof Map ? Object.fromEntries(counts) : (counts ?? {});
+
+export const formatLastMessage = (lastMessage) => {
+  if (!lastMessage?._id) return null;
+
+  const { _id, content, createdAt, senderId } = lastMessage;
+  return {
+    _id: _id.toString(),
+    content,
+    createdAt,
+    sender: {
+      _id: senderId?._id?.toString() ?? senderId?.toString() ?? '',
+      displayName: senderId?.displayName ?? '',
+      avatarUrl: senderId?.avatarUrl ?? null,
+    },
+  };
+};
+
 export const updateConversationAfterCreateMessage = (message, senderId, participantIds) => {
   const update = {
     $set: {
@@ -51,19 +70,29 @@ export const processMessageCreation = async (conversation, senderId, content, se
   const participantIds = conversation.participants.map((p) => p.userId);
   const updateData = updateConversationAfterCreateMessage(message, senderId, participantIds);
 
-  await Conversation.updateOne({ _id: conversation._id }, updateData, { session });
+  const updatedConversation = await Conversation.findOneAndUpdate(
+    { _id: conversation._id },
+    updateData,
+    { new: true, session },
+  );
 
-  return message;
+  return { message, updatedConversation };
 };
 // emit message to participants in channel
 export const emitNewMessage = (io, conversation, message) => {
   io.to(conversation._id.toString()).emit('new-message', {
-    message,
-    conversation: {
-      _id: conversation._id,
-      lastMessage: conversation.lastMessage,
-      lastMessageAt: conversation.lastMessageAt,
+    message: {
+      ...message.toJSON(),
+      _id: message._id.toString(),
+      conversationId: message.conversationId.toString(),
+      senderId: message.senderId.toString(),
     },
-    unreadCounts: conversation.unreadCounts,
+    conversation: {
+      _id: conversation._id.toString(),
+      lastMessage: formatLastMessage(conversation.lastMessage),
+      lastMessageAt: conversation.lastMessageAt,
+      seenBy: conversation.seenBy.map(String),
+    },
+    unreadCounts: normalizeUnreadCounts(conversation.unreadCounts),
   });
 };

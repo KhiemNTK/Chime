@@ -33,7 +33,7 @@ export interface Conversation {
   group: Group;
   participants: Participant[];
   lastMessageAt: string;
-  seenBy: SeenUser[];
+  seenBy: (SeenUser | string)[];
   lastMessage: LastMessage | null;
   unreadCounts: Record<string, number>; // key = userId, value = unread count
   createdAt: string;
@@ -42,6 +42,13 @@ export interface Conversation {
 
 export interface ConversationResponse {
   conversations: Conversation[];
+}
+
+export interface ReadReceipt {
+  conversationId: string;
+  lastMessageId: string;
+  unreadCounts: Record<string, number>;
+  seenBy: string[];
 }
 
 export interface Message {

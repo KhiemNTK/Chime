@@ -1,4 +1,4 @@
-import type { Conversation, Message } from "./chat";
+import type { Conversation, Message, ReadReceipt } from "./chat";
 import type { User } from "./user";
 import type { Socket } from "socket.io-client";
 export interface AuthState {
@@ -49,7 +49,8 @@ export interface ChatState {
   setActiveConversation: (id: string | null) => void;
   fetchConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
-  markAsSeen: () => Promise<void>;
+  markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
+  applyReadReceipt: (receipt: ReadReceipt) => void;
   sendDirectMessage: (recipientId: string, content: string, imgUrl?: string) => Promise<void>;
   sendGroupMessage: (conversationId: string, content: string, imgUrl?: string) => Promise<void>;
   addMessage: (message: Message) => Promise<void>;

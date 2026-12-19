@@ -3,6 +3,7 @@ import { io, type Socket } from "socket.io-client";
 import { useAuthStore } from "./useAuthStore";
 import type { SocketState } from "@/types/store";
 import { useChatStore } from "./useChatStore";
+import type { Conversation, Message, ReadReceipt } from "@/types/chat";
 
 const baseURL = import.meta.env.VITE_SOCKET_URL;
 
@@ -32,44 +33,18 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     // new message
-    socket.on("new-message", ({ message, conversation, unreadCounts }) => {
-      useChatStore.getState().addMessage(message);
-
-      const lastMessage = {
-        _id: conversation.lastMessage._id,
-        content: conversation.lastMessage.content,
-        createdAt: conversation.lastMessage.createdAt,
-        sender: {
-          _id: conversation.lastMessage.senderId,
-          displayName: "",
-          avatarUrl: null,
-        },
-      };
-
-      const updatedConversation = {
-        ...conversation,
-        lastMessage,
-        unreadCounts,
-      };
-
-      if (useChatStore.getState().activeConversationId === message.conversationId) {
-        useChatStore.getState().markAsSeen();
-      }
-
-      useChatStore.getState().updateConversation(updatedConversation);
+    socket.on("new-message", ({ message, conversation, unreadCounts }: {
+      message: Message;
+      conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "seenBy">;
+      unreadCounts: Conversation["unreadCounts"];
+    }) => {
+      const { addMessage, updateConversation } = useChatStore.getState();
+      updateConversation({ ...conversation, unreadCounts });
+      void addMessage(message);
     });
 
-    // read message
-    socket.on("read-message", ({ conversation, lastMessage }) => {
-      const updated = {
-        _id: conversation._id,
-        lastMessage,
-        lastMessageAt: conversation.lastMessageAt,
-        unreadCounts: conversation.unreadCounts,
-        seenBy: conversation.seenBy,
-      };
-
-      useChatStore.getState().updateConversation(updated);
+    socket.on("read-message", (receipt: ReadReceipt) => {
+      useChatStore.getState().applyReadReceipt(receipt);
     });
 
     // new group chat
@@ -83,7 +58,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     const socket = get().socket;
     if (socket) {
       socket.disconnect();
-      set({ socket: null });
+      set({ socket: null, onlineUsers: [] });
     }
   },
 }));

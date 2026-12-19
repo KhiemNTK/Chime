@@ -4,7 +4,7 @@ import { HttpError } from '../services/auth.service.js';
 export const globalErrorHandler = (err, req, res, next) => {
   // Handle Zod Error
   if (err instanceof ZodError) {
-    const errorMessage = err.errors?.[0]?.message || 'Invalid input data';
+    const errorMessage = err.issues[0]?.message || 'Invalid input data';
     return res.status(400).json({ message: errorMessage });
   }
 

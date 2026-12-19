@@ -1,9 +1,9 @@
 import api from "@/lib/axios";
-import type { ConversationResponse, Message } from "@/types/chat";
+import type { ConversationResponse, Message, ReadReceipt } from "@/types/chat";
 
 interface FetchMessageProps {
   messages: Message[];
-  cursor?: string;
+  cursor: string | null;
 }
 
 const pageLimit = 50;
@@ -15,16 +15,19 @@ export const chatService = {
     },
     
     async fetchMessages(id: string, cursor?: string): Promise<FetchMessageProps> {
-        const res = await api.get(
-            `/conversations/${id}/messages?limit=${pageLimit}&cursor=${cursor}`
-        );
+        const res = await api.get(`/conversations/${id}/messages`, {
+            params: { limit: pageLimit, cursor },
+        });
 
         return { messages: res.data.messages, cursor: res.data.nextCursor };
     },
 
-    async markAsSeen(conversationId: string) {
-    const res = await api.patch(`/conversations/${conversationId}/seen`);
-    return res.data;
+    async markAsSeen(conversationId: string, lastMessageId: string) {
+    const res = await api.patch<ReadReceipt | { message: string }>(
+      `/conversations/${conversationId}/seen`,
+      { lastMessageId },
+    );
+    return "lastMessageId" in res.data ? res.data : null;
   },
 
   async sendDirectMessage(
