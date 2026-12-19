@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createConversation,
+  getConversation,
   getConversations,
   getMessages,
   markAsSeen,
@@ -12,6 +13,7 @@ const router = Router();
 
 router.post('/', validateCreateConversation, checkGroupFriendship, createConversation);
 router.get('/', getConversations);
+router.get('/:conversationId', getConversation);
 router.get('/:conversationId/messages', getMessages);
 router.patch('/:conversationId/seen', markAsSeen);
 

@@ -8,11 +8,16 @@ export const objectIdSchema = z
   })
   .transform((val) => val.toLowerCase());
 
+export const MAX_GROUP_PARTICIPANTS = 100;
+
 export const createConversationSchema = z
   .object({
     type: z.enum(['direct', 'group'], { error: 'Conversation type must be direct or group' }),
-    memberIds: z.array(objectIdSchema).min(1, 'At least one member ID is required'),
-    name: z.string().trim().optional(),
+    memberIds: z
+      .array(objectIdSchema)
+      .min(1, 'At least one member ID is required')
+      .max(MAX_GROUP_PARTICIPANTS),
+    name: z.string().trim().max(100).optional(),
   })
   .refine(
     (data) => {
@@ -27,15 +32,36 @@ export const createConversationSchema = z
     },
   );
 
-export const getMessagesQuerySchema = z.object({
-  limit: z
+const pageSize = (defaultSize) =>
+  z
     .string()
     .regex(/^\d+$/, 'Limit must be an integer between 1 and 100')
     .transform(Number)
     .pipe(z.number().int().min(1).max(100))
     .optional()
-    .transform((value) => value ?? 50),
+    .transform((value) => value ?? defaultSize);
+
+export const getMessagesQuerySchema = z.object({
+  limit: pageSize(50),
   cursor: objectIdSchema.optional(),
+});
+
+const conversationCursor = z.tuple([
+  z.union([
+    z.literal('null').transform(() => null),
+    z.iso.datetime().transform((value) => new Date(value)),
+  ]),
+  objectIdSchema,
+]);
+
+export const getConversationsQuerySchema = z.object({
+  limit: pageSize(25),
+  cursor: z
+    .string()
+    .max(60)
+    .transform((value) => value.split('~'))
+    .pipe(conversationCursor)
+    .optional(),
 });
 
 export const markAsSeenSchema = z.object({ lastMessageId: objectIdSchema.optional() });

@@ -1,9 +1,9 @@
-import asyncHandler from 'express-async-handler';
 import * as conversationService from '../services/conversation.service.js';
 import { io } from '../socket/index.js';
 import { emitToConversationParticipants } from '../socket/conversationRooms.js';
 import {
   createConversationSchema,
+  getConversationsQuerySchema,
   getMessagesQuerySchema,
   markAsSeenSchema,
   objectIdSchema,
@@ -14,42 +14,48 @@ export const validateCreateConversation = (req, res, next) => {
   next();
 };
 
-export const createConversation = asyncHandler(async (req, res) => {
+export const createConversation = async (req, res) => {
   const conversation = await conversationService.createConversationService(req.user._id, req.body);
   emitToConversationParticipants(io, conversation, 'conversation-created', {
     conversationId: conversation._id.toString(),
   });
   return res.status(201).json({ conversation });
-});
+};
 
-export const getConversations = asyncHandler(async (req, res) => {
-  const conversations = await conversationService.getConversationsService(req.user._id);
-  return res.status(200).json({ conversations });
-});
+export const getConversations = async (req, res) => {
+  const { limit, cursor } = getConversationsQuerySchema.parse(req.query);
+  const page = await conversationService.getConversationsService(req.user._id, limit, cursor);
+  return res.status(200).json(page);
+};
 
-export const getMessages = asyncHandler(async (req, res) => {
-  const { conversationId } = req.params;
-  const { limit, cursor } = req.query;
-  const userId = req.user._id;
+export const getConversation = async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const conversation = await conversationService.getConversationService(
+    req.user._id,
+    conversationId,
+  );
+  return res.status(200).json({ conversation });
+};
 
-  objectIdSchema.parse(conversationId);
-  const validatedQuery = getMessagesQuerySchema.parse({ limit, cursor });
-
+export const getMessages = async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const { limit, cursor } = getMessagesQuerySchema.parse(req.query);
   const result = await conversationService.getMessagesService(
     conversationId,
-    validatedQuery.limit,
-    validatedQuery.cursor,
-    userId,
+    limit,
+    cursor,
+    req.user._id,
   );
   return res.status(200).json(result);
-});
-export const markAsSeen = asyncHandler(async (req, res) => {
-  const { conversationId } = req.params;
-  const userId = req.user._id;
+};
 
-  objectIdSchema.parse(conversationId);
-
+export const markAsSeen = async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
   const { lastMessageId } = markAsSeenSchema.parse(req.body ?? {});
-  const result = await conversationService.markAsSeenService(conversationId, userId, lastMessageId);
+  const result = await conversationService.markAsSeenService(
+    conversationId,
+    req.user._id,
+    lastMessageId,
+  );
   return res.status(200).json(result);
-});
+};

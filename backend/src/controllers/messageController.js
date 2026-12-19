@@ -40,44 +40,10 @@ const findConversationForSender = async (conversationId, type, senderId, session
   return conversation;
 };
 
-export const sendDirectMessage = async (req, res) => {
-  const { recipientId, conversationId, content } = directMessageSchema.parse(req.body);
-  const senderId = req.user._id;
-
+const sendMessage = async (res, senderId, content, resolveConversation) => {
   const { message, updatedConversation } = await retryDirectPairConflict(() =>
     mongoose.connection.transaction(async (session) => {
-      if (!conversationId) {
-        await requireDirectFriendship(senderId, recipientId, session);
-        const conversation = await getOrCreateDirectConversation(senderId, recipientId, session);
-        return processMessageCreation(conversation, senderId, content, session);
-      }
-
-      const conversation = await findConversationForSender(
-        conversationId,
-        'direct',
-        senderId,
-        session,
-      );
-      const otherParticipant = conversation.participants.find(
-        ({ userId }) => !userId.equals(senderId),
-      );
-      if (conversation.participants.length !== 2 || !otherParticipant) {
-        throw new HttpError(409, 'Invalid direct conversation');
-      }
-      const actualRecipientId = otherParticipant.userId.toString();
-      if (recipientId && recipientId !== actualRecipientId) {
-        throw new HttpError(400, 'Recipient does not match the conversation');
-      }
-      await requireDirectFriendship(senderId, actualRecipientId, session);
-      if (!conversation.directPairKey) {
-        const canonical = await getOrCreateDirectConversation(senderId, actualRecipientId, session);
-        if (!canonical._id.equals(conversation._id)) {
-          throw new HttpError(
-            409,
-            'This direct conversation has been replaced. Reload conversations.',
-          );
-        }
-      }
+      const conversation = await resolveConversation(session);
       return processMessageCreation(conversation, senderId, content, session);
     }),
   );
@@ -86,22 +52,51 @@ export const sendDirectMessage = async (req, res) => {
   return res.status(201).json({ message });
 };
 
+export const sendDirectMessage = async (req, res) => {
+  const { recipientId, conversationId, content } = directMessageSchema.parse(req.body);
+  const senderId = req.user._id;
+
+  return sendMessage(res, senderId, content, async (session) => {
+    if (!conversationId) {
+      await requireDirectFriendship(senderId, recipientId, session);
+      return getOrCreateDirectConversation(senderId, recipientId, session);
+    }
+
+    const conversation = await findConversationForSender(
+      conversationId,
+      'direct',
+      senderId,
+      session,
+    );
+    const otherParticipant = conversation.participants.find(
+      ({ userId }) => !userId.equals(senderId),
+    );
+    if (conversation.participants.length !== 2 || !otherParticipant) {
+      throw new HttpError(409, 'Invalid direct conversation');
+    }
+    const actualRecipientId = otherParticipant.userId.toString();
+    if (recipientId && recipientId !== actualRecipientId) {
+      throw new HttpError(400, 'Recipient does not match the conversation');
+    }
+    await requireDirectFriendship(senderId, actualRecipientId, session);
+    if (!conversation.directPairKey) {
+      const canonical = await getOrCreateDirectConversation(senderId, actualRecipientId, session);
+      if (!canonical._id.equals(conversation._id)) {
+        throw new HttpError(
+          409,
+          'This direct conversation has been replaced. Reload conversations.',
+        );
+      }
+    }
+    return conversation;
+  });
+};
+
 export const sendGroupMessage = async (req, res) => {
   const { conversationId, content } = groupMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  const { message, updatedConversation } = await mongoose.connection.transaction(
-    async (session) => {
-      const conversation = await findConversationForSender(
-        conversationId,
-        'group',
-        senderId,
-        session,
-      );
-      return processMessageCreation(conversation, senderId, content, session);
-    },
+  return sendMessage(res, senderId, content, (session) =>
+    findConversationForSender(conversationId, 'group', senderId, session),
   );
-
-  emitNewMessage(io, updatedConversation, message);
-  return res.status(201).json({ message });
 };

@@ -95,7 +95,7 @@ const conversationSchema = new Schema(
   },
 );
 
-conversationSchema.index({ 'participants.userId': 1, lastMessageAt: -1 });
+conversationSchema.index({ 'participants.userId': 1, lastMessageAt: -1, _id: -1 });
 conversationSchema.index(
   { directPairKey: 1 },
   { unique: true, partialFilterExpression: { type: 'direct', directPairKey: { $exists: true } } },

@@ -6,7 +6,5 @@ export const emitToConversationParticipants = (io, conversation, event, payload)
   );
   if (rooms.length === 0) return;
 
-  const participants = io.to(rooms);
-  participants.socketsJoin(conversation._id.toString());
-  participants.emit(event, payload);
+  io.to(rooms).emit(event, payload);
 };

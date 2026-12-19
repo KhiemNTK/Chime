@@ -1,6 +1,7 @@
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { io } from '../socket/index.js';
+import { emitToConversationParticipants } from '../socket/conversationRooms.js';
 import { HttpError } from './auth.service.js';
 import { formatLastMessage, normalizeUnreadCounts } from '../utils/messageHelper.js';
 import {
@@ -64,56 +65,88 @@ export const createConversationService = async (userId, data) => {
   return conversation;
 };
 
-export const getConversationsService = async (userId) => {
-  const conversations = await Conversation.find({
+const sidebarFields =
+  'type group participants lastMessage lastMessageAt seenBy createdAt updatedAt +directPairKey';
+const sidebarParticipants = {
+  path: 'participants.userId',
+  select: 'displayName avatarUrl',
+  transform: (user, id) => user ?? { _id: id },
+};
+
+const formatSidebarConversation = ({ directPairKey, ...conversation }) => {
+  const participants = conversation.participants.map(({ userId, joinedAt }) => ({
+    _id: userId._id,
+    displayName: userId.displayName ?? '',
+    avatarUrl: userId.avatarUrl ?? null,
+    joinedAt,
+  }));
+  const lastMessage = conversation.lastMessage;
+  const sender = lastMessage && participants.find(({ _id }) => _id.equals(lastMessage.senderId));
+
+  return {
+    ...conversation,
+    ...(conversation.type === 'direct' && { isPrimaryDirect: !!directPairKey }),
+    lastMessage: lastMessage
+      ? formatLastMessage({ ...lastMessage, senderId: sender ?? lastMessage.senderId })
+      : null,
+    unreadCounts: normalizeUnreadCounts(conversation.unreadCounts),
+    participants,
+  };
+};
+
+export const getConversationsService = async (userId, limit, cursor) => {
+  const filter = { 'participants.userId': userId, 'participants.1': { $exists: true } };
+  const findPage = (conditions, count) =>
+    Conversation.find({ ...filter, ...conditions })
+      .select(`${sidebarFields} unreadCounts.${userId}`)
+      .sort({ lastMessageAt: -1, _id: -1 })
+      .limit(count)
+      .lean();
+
+  const count = limit + 1;
+  let page;
+  if (cursor) {
+    const [lastMessageAt, id] = cursor;
+    const sameTime = { lastMessageAt, _id: { $lt: id } };
+    if (lastMessageAt) {
+      page = await findPage(
+        {
+          lastMessageAt: { $lte: lastMessageAt },
+          $or: [{ lastMessageAt: { $lt: lastMessageAt } }, sameTime],
+        },
+        count,
+      );
+      // MongoDB date comparisons exclude null. Fetch the legacy tail only at the boundary.
+      if (page.length < count) {
+        page.push(...(await findPage({ lastMessageAt: null }, count - page.length)));
+      }
+    } else {
+      page = await findPage(sameTime, count);
+    }
+  } else {
+    page = await findPage({}, count);
+  }
+
+  const hasMore = page.length > limit;
+  if (hasMore) page.pop();
+  await Conversation.populate(page, { ...sidebarParticipants, options: { lean: true } });
+  const last = page.at(-1);
+  return {
+    conversations: page.map(formatSidebarConversation),
+    nextCursor: hasMore ? `${last.lastMessageAt?.toISOString() ?? 'null'}~${last._id}` : null,
+  };
+};
+
+export const getConversationService = async (userId, conversationId) => {
+  const conversation = await Conversation.findOne({
+    _id: conversationId,
     'participants.userId': userId,
   })
-    .select('+directPairKey')
-    .sort({ lastMessageAt: -1, updatedAt: -1 })
-    .populate([
-      {
-        path: 'participants.userId',
-        select: 'displayName avatarUrl',
-      },
-      {
-        path: 'lastMessage.senderId',
-        select: 'displayName avatarUrl',
-      },
-      {
-        path: 'seenBy',
-        select: 'displayName avatarUrl',
-      },
-    ])
+    .select(`${sidebarFields} unreadCounts.${userId}`)
+    .populate(sidebarParticipants)
     .lean();
-
-  const validConversations = conversations.filter((convo) => {
-    if (convo.type === 'group' && (!convo.participants || convo.participants.length <= 1)) {
-      return false;
-    }
-    return true;
-  });
-
-  const formatted = validConversations.map(({ directPairKey, ...convo }) => {
-    const participants = (convo.participants || []).map((p) => ({
-      _id: p.userId?._id,
-      displayName: p.userId?.displayName ?? null,
-      avatarUrl: p.userId?.avatarUrl,
-      joinedAt: p.joinedAt,
-    }));
-
-    return {
-      ...convo,
-      ...(convo.type === 'direct' && { isPrimaryDirect: !!directPairKey }),
-      lastMessage: convo.lastMessage && {
-        ...convo.lastMessage,
-        ...formatLastMessage(convo.lastMessage),
-      },
-      unreadCounts: normalizeUnreadCounts(convo.unreadCounts),
-      participants,
-    };
-  });
-
-  return formatted;
+  if (!conversation) throw new HttpError(404, 'Conversation not found');
+  return formatSidebarConversation(conversation);
 };
 
 export const getMessagesService = async (conversationId, limit, cursor, userId) => {
@@ -223,21 +256,11 @@ export const markAsSeenService = async (conversationId, userId, lastMessageId) =
     unreadCounts: normalizeUnreadCounts(current.unreadCounts),
     seenBy: (current.seenBy ?? []).map(String),
   };
-  if (updated) io.to(conversationId).emit('read-message', receipt);
+  if (updated) emitToConversationParticipants(io, updated, 'read-message', receipt);
 
   return {
     ...receipt,
     message: 'Marked as seen',
     myUnreadCount: receipt.unreadCounts[readerId] ?? 0,
   };
-};
-
-export const getUserConversationsForSocketIOService = async (userId) => {
-  try {
-    const conversations = await Conversation.find({ 'participants.userId': userId }, { _id: 1 });
-    return conversations.map((c) => c._id.toString());
-  } catch (error) {
-    console.error('Error getting conversations for socket io', error);
-    return [];
-  }
 };

@@ -306,10 +306,12 @@
                     "type": "string"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 100
                   },
                   "memberIds": {
                     "type": "array",
+                    "maxItems": 100,
                     "items": {
                       "type": "string"
                     }
@@ -325,7 +327,27 @@
         "tags": [
           "Conversations"
         ],
-        "responses": {}
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 } },
+          { "name": "cursor", "in": "query", "description": "Use nextCursor from the previous response", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "A page of conversations with the current user's unread counts and nextCursor, or null at the end" },
+          "400": { "description": "Invalid cursor or limit" }
+        }
+      }
+    },
+    "/conversations/{conversationId}": {
+      "get": {
+        "summary": "Get one conversation visible to the current user",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Conversation summary" },
+          "404": { "description": "Conversation unavailable to the current user" }
+        }
       }
     },
     "/conversations/{conversationId}/messages": {
