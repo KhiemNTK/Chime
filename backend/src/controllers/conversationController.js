@@ -19,7 +19,11 @@ export const createConversation = async (req, res) => {
   emitToConversationParticipants(io, conversation, 'conversation-created', {
     conversationId: conversation._id.toString(),
   });
-  return res.status(201).json({ conversation });
+  const summary = conversationService.formatSidebarConversation(conversation.toObject());
+  const userId = req.user._id.toString();
+  summary.unreadCounts = { [userId]: summary.unreadCounts[userId] ?? 0 };
+  if (summary.type === 'direct') summary.isPrimaryDirect = true;
+  return res.status(201).json({ conversation: summary });
 };
 
 export const getConversations = async (req, res) => {

@@ -47,20 +47,7 @@ export const createConversationService = async (userId, data) => {
     await conversation.save();
   }
 
-  await conversation.populate([
-    {
-      path: 'participants.userId',
-      select: 'displayName avatarUrl',
-    },
-    {
-      path: 'seenBy',
-      select: 'displayName avatarUrl',
-    },
-    {
-      path: 'lastMessage.senderId',
-      select: 'displayName avatarUrl',
-    },
-  ]);
+  await conversation.populate(sidebarParticipants);
 
   return conversation;
 };
@@ -73,7 +60,7 @@ const sidebarParticipants = {
   transform: (user, id) => user ?? { _id: id },
 };
 
-const formatSidebarConversation = ({ directPairKey, ...conversation }) => {
+export const formatSidebarConversation = ({ directPairKey, ...conversation }) => {
   const participants = conversation.participants.map(({ userId, joinedAt }) => ({
     _id: userId._id,
     displayName: userId.displayName ?? '',
