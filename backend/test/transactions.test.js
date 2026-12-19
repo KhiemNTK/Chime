@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import test from 'node:test';
+import express from 'express';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { sendGroupMessage } from '../src/controllers/messageController.js';
 import { connectDB } from '../src/libs/db.js';
@@ -24,6 +27,10 @@ import {
   sendFriendRequestService,
 } from '../src/services/friend.service.js';
 import { hashRefreshToken, migrateLegacyRefreshTokens } from '../src/services/session.service.js';
+import { protectedRoute } from '../src/middlewares/authMiddleware.js';
+import { globalErrorHandler } from '../src/middlewares/errorHandler.js';
+import friendRoute from '../src/routes/friendRoute.js';
+import userRoute from '../src/routes/userRoute.js';
 
 const port = process.env.CHIME_TEST_MONGO_PORT;
 
@@ -215,6 +222,89 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       );
       assert.equal(next.mock.callCount(), 1);
       assert.equal(find.mock.callCount(), 1);
+    },
+  );
+
+  await t.test(
+    'authenticated users can find, decline and accept a friend request',
+    async (caseTest) => {
+      const [sender, receiver] = await User.create(
+        ['sender', 'receiver'].map((username) => ({
+          username,
+          email: `${username}@example.test`,
+          displayName: username,
+          hashedPassword: 'fixture-hash',
+        })),
+      );
+      const secret = 'friend-directory-test-secret';
+      process.env.ACCESS_TOKEN_SECRET = secret;
+      const app = express();
+      app.use(express.json());
+      app.use(protectedRoute);
+      app.use('/users', userRoute);
+      app.use('/friends', friendRoute);
+      app.use(globalErrorHandler);
+      const http = app.listen(0, '127.0.0.1');
+      caseTest.after(() => new Promise((resolve) => http.close(resolve)));
+      await once(http, 'listening');
+
+      const call = async (path, account, body) => {
+        const response = await fetch(`http://127.0.0.1:${http.address().port}${path}`, {
+          method: body ? 'POST' : 'GET',
+          headers: {
+            ...(account && {
+              Authorization: `Bearer ${jwt.sign({ userId: account._id }, secret)}`,
+            }),
+            ...(body && { 'Content-Type': 'application/json' }),
+          },
+          body: body && JSON.stringify(body),
+        });
+        return {
+          code: response.status,
+          data: response.status === 204 ? null : await response.json(),
+        };
+      };
+
+      assert.equal((await call('/users/search?username=receiver')).code, 401);
+      assert.equal((await call('/users/search?username=%20', sender)).code, 400);
+      const match = await call('/users/search?username=%20RECEIVER%20', sender);
+      assert.equal(match.code, 200);
+      assert.deepEqual(match.data.user, {
+        _id: String(receiver._id),
+        username: 'receiver',
+        displayName: 'receiver',
+      });
+      assert.equal((await call('/users/search?username=receiv', sender)).data.user, null);
+      assert.equal((await call('/users/search?username=sender', sender)).data.user, null);
+
+      const start = () => call('/friends/requests', sender, { to: String(receiver._id) });
+      const firstRequest = await start();
+      assert.equal(firstRequest.code, 201);
+      assert.equal((await start()).code, 409);
+      const received = await call('/friends/requests', receiver);
+      assert.equal(received.data.received[0].from.username, 'sender');
+      assert.equal((await call('/friends/requests', sender)).data.sent[0].to.username, 'receiver');
+      assert.equal(
+        (await call(`/friends/requests/${firstRequest.data.request._id}/decline`, receiver, {}))
+          .code,
+        204,
+      );
+      assert.equal((await call('/friends/requests', sender)).data.sent.length, 0);
+
+      const secondRequest = await start();
+      assert.equal(secondRequest.code, 201);
+      const accepted = await call(
+        `/friends/requests/${secondRequest.data.request._id}/accept`,
+        receiver,
+        {},
+      );
+      assert.equal(accepted.code, 200);
+      assert.equal((await call('/friends', sender)).data.formattedFriends[0].username, 'receiver');
+      assert.equal((await call('/friends', receiver)).data.formattedFriends[0].username, 'sender');
+      assert.equal((await call('/friends/requests', receiver)).data.received.length, 0);
+
+      await blockUserService(receiver._id, String(sender._id));
+      assert.equal((await call('/users/search?username=receiver', sender)).data.user, null);
     },
   );
 

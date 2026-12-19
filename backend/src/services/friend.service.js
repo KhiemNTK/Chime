@@ -134,6 +134,7 @@ export const declineFriendRequestService = (requestId, recipientId) =>
     if (!(await FriendRequest.exists(pendingRequests(pair)).session(session))) {
       await Friend.deleteOne({ ...pair, status: 'pending' }, { session });
     }
+    return request.from;
   });
 
 export const blockUserService = (userId, blockedUserId) => {

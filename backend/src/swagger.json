@@ -148,6 +148,20 @@
         "responses": {}
       }
     },
+    "/users/search": {
+      "get": {
+        "summary": "Find an account by exact username",
+        "tags": ["Users"],
+        "parameters": [
+          { "name": "username", "in": "query", "required": true, "schema": { "type": "string", "minLength": 1 } }
+        ],
+        "responses": {
+          "200": { "description": "Public account profile in user, or null if unavailable" },
+          "400": { "description": "Username is missing or invalid" },
+          "401": { "description": "Authentication required" }
+        }
+      }
+    },
     "/friends/requests": {
       "post": {
         "summary": "SendFriendRequest",
@@ -181,30 +195,35 @@
         "responses": {}
       }
     },
-    "/friends/requests/699c250fa4a61da3b32b65d1/accept": {
+    "/friends/requests/{requestId}/accept": {
       "post": {
         "summary": "AcceptFriendRequest",
         "tags": [
           "Friends"
         ],
-        "responses": {}
+        "parameters": [
+          { "name": "requestId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Friend request accepted" },
+          "403": { "description": "The current user is not the recipient" },
+          "404": { "description": "Request not found" }
+        }
       }
     },
-    "/friends/requests/6989fe2c9294c59864d4718d/decline": {
+    "/friends/requests/{requestId}/decline": {
       "post": {
         "summary": "DeclineFriendRequest",
         "tags": [
           "Friends"
         ],
-        "responses": {},
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
+        "parameters": [
+          { "name": "requestId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "Friend request declined" },
+          "403": { "description": "The current user is not the recipient" },
+          "404": { "description": "Request not found" }
         }
       }
     },

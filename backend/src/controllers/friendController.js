@@ -3,6 +3,8 @@ import FriendRequest from '../models/FriendRequest.js';
 import Friend from '../models/Friend.js';
 import { getSortedIds } from '../utils/messageHelper.js';
 import { objectIdSchema } from '../validations/conversation.validation.js';
+import { io } from '../socket/index.js';
+import { userRoom } from '../socket/conversationRooms.js';
 import {
   acceptFriendRequestService,
   blockUserService,
@@ -15,21 +17,28 @@ const friendRequestSchema = z.object({
   message: z.string().trim().max(300).optional(),
 });
 
+const notifyFriendChange = (firstUserId, secondUserId) => {
+  io.to([userRoom(firstUserId), userRoom(secondUserId)]).emit('friends-changed');
+};
+
 export const sendFriendRequest = async (req, res) => {
   const { to, message } = friendRequestSchema.parse(req.body);
   const request = await sendFriendRequestService(req.user._id, to, message);
+  notifyFriendChange(req.user._id, to);
   return res.status(201).json({ message: 'Friend request sent successfully', request });
 };
 
 export const acceptFriendRequest = async (req, res) => {
   const requestId = objectIdSchema.parse(req.params.requestId);
   const newFriend = await acceptFriendRequestService(requestId, req.user._id);
+  notifyFriendChange(req.user._id, newFriend._id);
   return res.status(200).json({ message: 'Friend request accepted', newFriend });
 };
 
 export const declineFriendRequest = async (req, res) => {
   const requestId = objectIdSchema.parse(req.params.requestId);
-  await declineFriendRequestService(requestId, req.user._id);
+  const requesterId = await declineFriendRequestService(requestId, req.user._id);
+  notifyFriendChange(req.user._id, requesterId);
   return res.sendStatus(204);
 };
 
