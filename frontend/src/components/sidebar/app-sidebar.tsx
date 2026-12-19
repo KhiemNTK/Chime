@@ -23,11 +23,16 @@ import { useThemeStore } from "@/stores/useThemeStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import ConversationSkeleton from "../skeleton/ConversationSkeleton";
+import { Button } from "../ui/button";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { isDark, toggleTheme } = useThemeStore();
   const { user } = useAuthStore();
-  const { convoLoading } = useChatStore();
+  const convoLoading = useChatStore((state) => state.convoLoading);
+  const nextCursor = useChatStore((state) => state.nextConversationCursor);
+  const pageLoading = useChatStore((state) => state.conversationPageLoading);
+  const pageError = useChatStore((state) => state.conversationPageError);
+  const loadMore = useChatStore((state) => state.loadMoreConversations);
   return (
     <Sidebar variant="inset" {...props}>
       {/*Header*/}
@@ -91,6 +96,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             {convoLoading ? <ConversationSkeleton /> : <DirectMessageList />}
           </SidebarGroupContent>
         </SidebarGroup>
+        {nextCursor && (
+          <SidebarGroup>
+            {pageError && <p role="status" className="mb-2 text-sm text-destructive">Couldn't load more conversations.</p>}
+            <Button variant="outline" size="sm" disabled={pageLoading || convoLoading} onClick={() => void loadMore()}>
+              {pageLoading ? "Loading…" : pageError ? "Retry" : "Load more conversations"}
+            </Button>
+          </SidebarGroup>
+        )}
       </SidebarContent>
       {/*Footer*/}
       <SidebarFooter>{user && <NavUser user={user} />}</SidebarFooter>

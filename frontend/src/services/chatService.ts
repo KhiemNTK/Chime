@@ -1,5 +1,5 @@
 import api from "@/lib/axios";
-import type { ConversationResponse, Message, ReadReceipt } from "@/types/chat";
+import type { Conversation, ConversationResponse, Message, ReadReceipt } from "@/types/chat";
 
 interface FetchMessageProps {
   messages: Message[];
@@ -9,9 +9,14 @@ interface FetchMessageProps {
 const pageLimit = 50;
 
 export const chatService = {
-    async fetchConversations(): Promise<ConversationResponse> {
-        const res = await api.get("/conversations");
+    async fetchConversations(cursor?: string): Promise<ConversationResponse> {
+        const res = await api.get("/conversations", { params: { cursor } });
         return res.data;
+    },
+
+    async fetchConversation(id: string): Promise<Conversation> {
+        const res = await api.get<{ conversation: Conversation }>(`/conversations/${id}`);
+        return res.data.conversation;
     },
     
     async fetchMessages(id: string, cursor?: string): Promise<FetchMessageProps> {

@@ -1,14 +1,24 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ChatState } from "@/types/store";
-import type { Message } from "@/types/chat";
+import type { Conversation, Message } from "@/types/chat";
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import { appendMessage, deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
+import { appendMessage, compareConversations, deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
 
 let conversationRequest: Promise<void> | undefined;
 let refreshQueued = false;
 let historyGeneration = 0;
+let conversationGeneration = 0;
+const conversationDetails = new Map<string, Promise<void>>();
+
+const mergeConversations = (items: Conversation[], activeId: string | null) => {
+  const unique = [...new Map(items.map((item) => [item._id, item])).values()];
+  const merged = deduplicateDirectConversations(unique.filter(filterValidConversations));
+  const active = unique.find((item) => item._id === activeId);
+  if (active && !merged.includes(active)) merged.push(active);
+  return merged.sort(compareConversations);
+};
 
 export const useChatStore = create<ChatState>()(
   persist(
@@ -17,17 +27,25 @@ export const useChatStore = create<ChatState>()(
       messages: {},
       activeConversationId: null,
       convoLoading: false,
+      nextConversationCursor: null,
+      conversationPageLoading: false,
+      conversationPageError: false,
       messageLoading: false,
 
       setActiveConversation: (id) => set({ activeConversationId: id }),
 
       reset: () => {
         historyGeneration += 1;
+        conversationGeneration += 1;
+        conversationDetails.clear();
         set({
           conversations: [],
           messages: {},
           activeConversationId: null,
           convoLoading: false,
+          nextConversationCursor: null,
+          conversationPageLoading: false,
+          conversationPageError: false,
           messageLoading: false,
         });
       },
@@ -38,30 +56,36 @@ export const useChatStore = create<ChatState>()(
           return conversationRequest;
         }
 
-        set({ convoLoading: get().conversations.length === 0 });
+        set({ convoLoading: get().conversations.length === 0, conversationPageError: false });
         conversationRequest = (async () => {
           do {
             refreshQueued = false;
+            const generation = ++conversationGeneration;
+            set({ conversationPageLoading: false });
             const userId = useAuthStore.getState().user?._id;
             const before = new Map(get().conversations.map((conversation) => [conversation._id, conversation]));
             try {
-              const { conversations } = await chatService.fetchConversations();
-              if (useAuthStore.getState().user?._id !== userId) {
+              const { conversations, nextCursor } = await chatService.fetchConversations();
+              if (generation !== conversationGeneration || useAuthStore.getState().user?._id !== userId) {
                 refreshQueued ||= !!useAuthStore.getState().user;
                 continue;
               }
 
-              const valid = deduplicateDirectConversations(conversations).filter(filterValidConversations);
               set((state) => {
                 const current = new Map(state.conversations.map((conversation) => [conversation._id, conversation]));
+                const page = conversations.map((conversation) => {
+                  const live = current.get(conversation._id);
+                  current.delete(conversation._id);
+                  return live && live !== before.get(conversation._id) &&
+                    (live.lastMessage?._id === conversation.lastMessage?._id || compareConversations(live, conversation) < 0)
+                    ? live : conversation;
+                });
+                const retained = [...current.values()].filter((conversation) =>
+                  !before.has(conversation._id) || conversation._id === state.activeConversationId,
+                );
                 return {
-                  conversations: valid.map((conversation) => {
-                    const live = current.get(conversation._id);
-                    if (live && live !== before.get(conversation._id) &&
-                        (live.lastMessage?._id === conversation.lastMessage?._id ||
-                          live.lastMessageAt > conversation.lastMessageAt)) return live;
-                    return conversation;
-                  }),
+                  conversations: mergeConversations([...page, ...retained], state.activeConversationId),
+                  nextConversationCursor: nextCursor ?? null,
                 };
               });
             } catch (error) {
@@ -75,6 +99,49 @@ export const useChatStore = create<ChatState>()(
         return conversationRequest;
       },
 
+      fetchConversation: (id) => {
+        const currentRequest = conversationDetails.get(id);
+        if (currentRequest) return currentRequest;
+
+        const userId = useAuthStore.getState().user?._id;
+        const before = get().conversations.find((conversation) => conversation._id === id);
+        const request = chatService.fetchConversation(id).then((conversation) => {
+          if (conversationDetails.get(id) !== request || useAuthStore.getState().user?._id !== userId) return;
+          set((state) => {
+            const live = state.conversations.find((item) => item._id === id);
+            if (live && live !== before && compareConversations(live, conversation) <= 0) return state;
+            return { conversations: mergeConversations([...state.conversations, conversation], state.activeConversationId) };
+          });
+        }).catch((error) => {
+          console.error("Failed to fetch conversation", error);
+        }).finally(() => {
+          if (conversationDetails.get(id) === request) conversationDetails.delete(id);
+        });
+        conversationDetails.set(id, request);
+        return request;
+      },
+
+      loadMoreConversations: async () => {
+        const { nextConversationCursor: cursor, conversationPageLoading } = get();
+        if (!cursor || conversationRequest || conversationPageLoading) return;
+
+        const generation = conversationGeneration;
+        set({ conversationPageLoading: true, conversationPageError: false });
+        try {
+          const { conversations, nextCursor } = await chatService.fetchConversations(cursor);
+          if (generation !== conversationGeneration) return;
+          set((state) => ({
+            conversations: mergeConversations([...conversations, ...state.conversations], state.activeConversationId),
+            nextConversationCursor: nextCursor,
+          }));
+        } catch (error) {
+          if (generation === conversationGeneration) set({ conversationPageError: true });
+          console.error("Failed to load more conversations", error);
+        } finally {
+          if (generation === conversationGeneration) set({ conversationPageLoading: false });
+        }
+      },
+
       syncAfterConnect: async (anchor) => {
         const generation = ++historyGeneration;
         const { activeConversationId, messages, fetchConversations } = get();
@@ -86,6 +153,7 @@ export const useChatStore = create<ChatState>()(
         });
         const conversationSync = fetchConversations(true);
         if (!activeConversationId) return conversationSync;
+        const activeConversationSync = get().fetchConversation(activeConversationId);
 
         const userId = useAuthStore.getState().user?._id;
         const lastCachedId = anchor.conversationId === activeConversationId
@@ -126,7 +194,7 @@ export const useChatStore = create<ChatState>()(
         } catch (error) {
           console.error("Failed to catch up after reconnect", error);
         } finally {
-          await conversationSync;
+          await Promise.all([conversationSync, activeConversationSync]);
         }
       },
 
@@ -259,33 +327,19 @@ export const useChatStore = create<ChatState>()(
         set((state) => ({
           conversations: state.conversations.map((current) => {
             if (current._id !== conversation._id ||
-                (conversation.lastMessageAt && current.lastMessageAt > conversation.lastMessageAt)) {
+                (conversation.lastMessageAt && (current.lastMessageAt ?? "") > conversation.lastMessageAt)) {
               return current;
             }
             return { ...current, ...conversation };
-          }),
+          }).sort(compareConversations),
         }));
       },
 
-      addConvo: (convo) => {
-        set((state) => {
-          const exists = state.conversations.some(
-            (c) => c._id?.toString() === convo._id?.toString()
-          );
-
-          return {
-            conversations: exists
-              ? state.conversations
-              : [convo, ...state.conversations],
-            activeConversationId: convo._id,
-          };
-        });
-      }
     }),
     {
       name: "chat-storage",
       partialize: (state) => ({
-        conversations: state.conversations.filter(filterValidConversations),
+        conversations: state.conversations.filter(filterValidConversations).slice(0, 25),
       }),
     }
   )

@@ -17,7 +17,7 @@ const getReconnectAnchor = () => {
 
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
-  onlineUsers: [],
+  onlineUsers: new Set(),
   connectSocket: () => {
     const accessToken = useAuthStore.getState().accessToken;
     const existingSocket = get().socket;
@@ -38,11 +38,21 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     socket.on("disconnect", () => {
       reconnectAnchor = getReconnectAnchor();
+      set({ onlineUsers: new Set() });
     });
 
     // online users
-    socket.on("online-users", (userIds) => {
-      set({ onlineUsers: userIds });
+    socket.on("online-users", (userIds: string[]) => {
+      set({ onlineUsers: new Set(userIds) });
+    });
+    socket.on("presence-changed", ({ userId, online }: { userId: string; online: boolean }) => {
+      set((state) => {
+        if (state.onlineUsers.has(userId) === online) return state;
+        const onlineUsers = new Set(state.onlineUsers);
+        if (online) onlineUsers.add(userId);
+        else onlineUsers.delete(userId);
+        return { onlineUsers };
+      });
     });
 
     // new message
@@ -51,11 +61,14 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "seenBy">;
       unreadCounts: Conversation["unreadCounts"];
     }) => {
-      const { activeConversationId, conversations, messages, addMessage, updateConversation, fetchConversations } =
+      const { activeConversationId, conversations, messages, addMessage, updateConversation, fetchConversation } =
         useChatStore.getState();
-      updateConversation({ ...conversation, unreadCounts });
-      if (!conversations.some(({ _id }) => _id === conversation._id)) {
-        void fetchConversations(true);
+      if (conversations.some(({ _id }) => _id === conversation._id)) {
+        updateConversation({ ...conversation, unreadCounts });
+      } else {
+        void fetchConversation(conversation._id).then(() => {
+          if (get().socket === socket) updateConversation({ ...conversation, unreadCounts });
+        });
       }
       if (activeConversationId === conversation._id || messages[conversation._id]) {
         void addMessage(message);
@@ -67,9 +80,9 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     socket.on("conversation-created", ({ conversationId }: { conversationId: string }) => {
-      const { conversations, fetchConversations } = useChatStore.getState();
+      const { conversations, fetchConversation } = useChatStore.getState();
       if (!conversations.some(({ _id }) => _id === conversationId)) {
-        void fetchConversations(true);
+        void fetchConversation(conversationId);
       }
     });
   },
@@ -78,7 +91,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     const socket = get().socket;
     if (socket) {
       socket.disconnect();
-      set({ socket: null, onlineUsers: [] });
+      set({ socket: null, onlineUsers: new Set() });
     }
   },
 }));

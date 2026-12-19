@@ -1,12 +1,13 @@
 import { useChatStore } from "@/stores/useChatStore";
 import DirectMessageCard from "./DirectMessageCard";
+import { deduplicateDirectConversations } from "@/lib/chat.utils";
 
 const DirectMessageList = () => {
   const { conversations } = useChatStore();
 
   if (!conversations) return;
 
-  const directConversations = conversations.filter(
+  const directConversations = deduplicateDirectConversations(conversations).filter(
     (convo) => convo.type === "direct",
   );
 

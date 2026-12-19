@@ -43,11 +43,16 @@ export interface ChatState {
   >;
   activeConversationId: string | null;
   convoLoading: boolean;
+  nextConversationCursor: string | null;
+  conversationPageLoading: boolean;
+  conversationPageError: boolean;
   messageLoading: boolean;
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
   fetchConversations: (refreshAfterCurrent?: boolean) => Promise<void>;
+  fetchConversation: (id: string) => Promise<void>;
+  loadMoreConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
   syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
@@ -56,12 +61,11 @@ export interface ChatState {
   sendGroupMessage: (conversationId: string, content: string, imgUrl?: string) => Promise<void>;
   addMessage: (message: Message) => Promise<void>;
   updateConversation: (conversation: Partial<Conversation>) => void;
-  addConvo: (convo: Conversation) => void;
 }
 
 export interface SocketState {
   socket: Socket | null;
-  onlineUsers: string[];
+  onlineUsers: ReadonlySet<string>;
   connectSocket: () => void;
   disconnectSocket: () => void;
 }

@@ -20,7 +20,7 @@ export const deduplicateDirectConversations = (
 
     if (!existing ||
         (convo.isPrimaryDirect && !existing.isPrimaryDirect) ||
-        (!!convo.isPrimaryDirect === !!existing.isPrimaryDirect && convo.lastMessageAt > existing.lastMessageAt)) {
+        (!!convo.isPrimaryDirect === !!existing.isPrimaryDirect && compareConversations(convo, existing) < 0)) {
       seen.set(key, convo);
     }
   }
@@ -30,6 +30,9 @@ export const deduplicateDirectConversations = (
     (c) => c.type !== "direct" || directIds.has(c)
   );
 };
+
+export const compareConversations = (a: Conversation, b: Conversation) =>
+  (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? "") || b._id.localeCompare(a._id);
 
 /** Append a new message to the conversation's message list in state. */
 export const appendMessage = (
@@ -88,10 +91,10 @@ export const updateMessageState = (state: ChatState, savedMessage: Message, conv
     messages: appendMessage(state.messages, convoId, messageWithOwn),
     conversations: state.conversations.map((conversation) => {
       if (conversation._id !== convoId || conversation.lastMessage?._id === savedMessage._id ||
-          conversation.lastMessageAt > savedMessage.createdAt) {
+          (conversation.lastMessageAt ?? "") > savedMessage.createdAt) {
         return conversation;
       }
       return { ...conversation, ...lastMessagePatch };
-    }),
+    }).sort(compareConversations),
   };
 };

@@ -33,7 +33,7 @@ export interface Conversation {
   isPrimaryDirect?: boolean;
   group: Group;
   participants: Participant[];
-  lastMessageAt: string;
+  lastMessageAt: string | null;
   seenBy: (SeenUser | string)[];
   lastMessage: LastMessage | null;
   unreadCounts: Record<string, number>; // key = userId, value = unread count
@@ -43,6 +43,7 @@ export interface Conversation {
 
 export interface ConversationResponse {
   conversations: Conversation[];
+  nextCursor: string | null;
 }
 
 export interface ReadReceipt {

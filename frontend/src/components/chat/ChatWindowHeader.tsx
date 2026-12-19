@@ -11,11 +11,9 @@ import { useSocketStore } from "@/stores/useSocketStore";
 const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
     const { conversations, activeConversationId } = useChatStore();
     const { user } = useAuthStore();
-    const { onlineUsers } = useSocketStore();
-
-    let otherUser;
-
     chat = chat ?? conversations.find((c) => c._id?.toString() === activeConversationId?.toString());
+    const otherUser = chat?.type === "direct" ? chat.participants.find((p) => p._id !== user?._id) : undefined;
+    const isOnline = useSocketStore((state) => !!otherUser && state.onlineUsers.has(otherUser._id));
 
     if (!chat) {
         return (
@@ -25,12 +23,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
         );
     }
 
-    if (chat.type === "direct") {
-        const otherUsers = chat.participants.filter((p) => p._id !== user?._id);
-        otherUser = otherUsers.length > 0 ? otherUsers[0] : null;
-
-        if (!user || !otherUser) return;
-    }
+    if (chat.type === "direct" && (!user || !otherUser)) return;
 
     return (
         <header className="sticky top-0 z-10 px-4 py-2 flex items-center bg-background">
@@ -53,7 +46,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                                 />
                                 <StatusBadge
                                     status={
-                                        onlineUsers.includes(otherUser?._id ?? "") ? "online" : "offline"
+                                        isOnline ? "online" : "offline"
                                     }
                                 />
                             </>
