@@ -18,7 +18,9 @@ export const deduplicateDirectConversations = (
     const key = [...convo.participants.map((p) => p._id)].sort().join("-");
     const existing = seen.get(key);
 
-    if (!existing || convo.lastMessageAt > existing.lastMessageAt) {
+    if (!existing ||
+        (convo.isPrimaryDirect && !existing.isPrimaryDirect) ||
+        (!!convo.isPrimaryDirect === !!existing.isPrimaryDirect && convo.lastMessageAt > existing.lastMessageAt)) {
       seen.set(key, convo);
     }
   }

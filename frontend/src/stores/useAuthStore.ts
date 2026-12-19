@@ -4,6 +4,7 @@ import { authService } from "@/services/authService";
 import type { AuthState } from "@/types/store";
 import { persist } from "zustand/middleware";
 import { useThemeStore } from "./useThemeStore";
+import { useChatStore } from "./useChatStore";
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -17,6 +18,7 @@ export const useAuthStore = create<AuthState>()(
       },
       clearState: () => {
         set({ accessToken: null, user: null, loading: false });
+        useChatStore.getState().reset();
         localStorage.clear();
         sessionStorage.clear();
       },

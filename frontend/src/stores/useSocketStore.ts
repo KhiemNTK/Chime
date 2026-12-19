@@ -7,6 +7,14 @@ import type { Conversation, Message, ReadReceipt } from "@/types/chat";
 
 const baseURL = import.meta.env.VITE_SOCKET_URL;
 
+const getReconnectAnchor = () => {
+  const { activeConversationId, messages } = useChatStore.getState();
+  return {
+    conversationId: activeConversationId,
+    lastMessageId: activeConversationId ? messages[activeConversationId]?.items.at(-1)?._id : undefined,
+  };
+};
+
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
   onlineUsers: [],
@@ -16,6 +24,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     if (existingSocket) return; // prevent multiple sockets
 
+    let reconnectAnchor = getReconnectAnchor();
     const socket: Socket = io(baseURL, {
       auth: { token: accessToken },
       transports: ["websocket"],
@@ -24,7 +33,11 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     set({ socket });
 
     socket.on("connect", () => {
-      console.log("Socket connected");
+      void useChatStore.getState().syncAfterConnect(reconnectAnchor);
+    });
+
+    socket.on("disconnect", () => {
+      reconnectAnchor = getReconnectAnchor();
     });
 
     // online users
@@ -38,19 +51,26 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "seenBy">;
       unreadCounts: Conversation["unreadCounts"];
     }) => {
-      const { addMessage, updateConversation } = useChatStore.getState();
+      const { activeConversationId, conversations, messages, addMessage, updateConversation, fetchConversations } =
+        useChatStore.getState();
       updateConversation({ ...conversation, unreadCounts });
-      void addMessage(message);
+      if (!conversations.some(({ _id }) => _id === conversation._id)) {
+        void fetchConversations(true);
+      }
+      if (activeConversationId === conversation._id || messages[conversation._id]) {
+        void addMessage(message);
+      }
     });
 
     socket.on("read-message", (receipt: ReadReceipt) => {
       useChatStore.getState().applyReadReceipt(receipt);
     });
 
-    // new group chat
-    socket.on("new-group", (conversation) => {
-      useChatStore.getState().addConvo(conversation);
-      socket.emit("join-conversation", conversation._id);
+    socket.on("conversation-created", ({ conversationId }: { conversationId: string }) => {
+      const { conversations, fetchConversations } = useChatStore.getState();
+      if (!conversations.some(({ _id }) => _id === conversationId)) {
+        void fetchConversations(true);
+      }
     });
   },
 

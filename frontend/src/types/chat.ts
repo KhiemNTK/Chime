@@ -30,6 +30,7 @@ export interface LastMessage {
 export interface Conversation {
   _id: string;
   type: "direct" | "group";
+  isPrimaryDirect?: boolean;
   group: Group;
   participants: Participant[];
   lastMessageAt: string;

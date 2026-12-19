@@ -7,6 +7,7 @@ import { Input } from "../ui/input";
 import EmojiPicker from "./EmojiPicker";
 import { useChatStore } from "@/stores/useChatStore";
 import { toast } from "sonner";
+import { isAxiosError } from "axios";
 
 const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   const { user } = useAuthStore();
@@ -29,8 +30,11 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
         await sendGroupMessage(selectedConvo._id, currValue);
       }
     } catch (error) {
-      console.error(error);
-      toast.error("Error when sending message! Try again!");
+      if (useChatStore.getState().activeConversationId === selectedConvo._id) {
+        setValue((draft) => draft || currValue);
+      }
+      const message = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      toast.error(message ?? "Could not send message. Try again.");
     }
   };
 

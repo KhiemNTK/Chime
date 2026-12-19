@@ -47,8 +47,9 @@ export interface ChatState {
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
-  fetchConversations: () => Promise<void>;
+  fetchConversations: (refreshAfterCurrent?: boolean) => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
+  syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
   applyReadReceipt: (receipt: ReadReceipt) => void;
   sendDirectMessage: (recipientId: string, content: string, imgUrl?: string) => Promise<void>;
