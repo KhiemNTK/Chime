@@ -61,7 +61,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "seenBy">;
       unreadCounts: Conversation["unreadCounts"];
     }) => {
-      const { activeConversationId, conversations, messages, addMessage, updateConversation, fetchConversation } =
+      const { activeConversationId, conversations, messages, outgoingMessages, addMessage, updateConversation, fetchConversation } =
         useChatStore.getState();
       if (conversations.some(({ _id }) => _id === conversation._id)) {
         updateConversation({ ...conversation, unreadCounts });
@@ -70,7 +70,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
           if (get().socket === socket) updateConversation({ ...conversation, unreadCounts });
         });
       }
-      if (activeConversationId === conversation._id || messages[conversation._id]) {
+      if (activeConversationId === conversation._id || messages[conversation._id] ||
+          (message.clientMessageId && outgoingMessages[message.clientMessageId])) {
         void addMessage(message);
       }
     });

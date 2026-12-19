@@ -1,10 +1,11 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ChatState } from "@/types/store";
-import type { Conversation, Message } from "@/types/chat";
+import type { Conversation, Message, PendingMessage } from "@/types/chat";
+import { isAxiosError } from "axios";
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import { appendMessage, compareConversations, deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
+import { appendMessage, clearConfirmedMessages, compareConversations, deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
 
 let conversationRequest: Promise<void> | undefined;
 let refreshQueued = false;
@@ -20,12 +21,47 @@ const mergeConversations = (items: Conversation[], activeId: string | null) => {
   return merged.sort(compareConversations);
 };
 
+const transmit = async (pending: PendingMessage): Promise<void> => {
+  const user = useAuthStore.getState().user;
+  if (!user || user._id !== pending.senderId) return;
+
+  try {
+    const { message, replayed } = await chatService.sendMessage(pending);
+    if (useAuthStore.getState().user?._id !== user._id) return;
+    useChatStore.setState((state) =>
+      state.outgoingMessages[pending.clientMessageId]
+        ? updateMessageState(state, message, message.conversationId, user)
+        : state,
+    );
+    if (replayed) void useChatStore.getState().fetchConversation(message.conversationId);
+  } catch (error) {
+    const detail = isAxiosError<{ message?: string }>(error)
+      ? error.response?.data?.message
+      : undefined;
+    useChatStore.setState((state) =>
+      state.outgoingMessages[pending.clientMessageId]
+        ? {
+            outgoingMessages: {
+              ...state.outgoingMessages,
+              [pending.clientMessageId]: {
+                ...pending,
+                status: "failed",
+                error: detail,
+              },
+            },
+          }
+        : state,
+    );
+  }
+};
+
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
       conversations: [],
       messages: {},
       activeConversationId: null,
+      outgoingMessages: {},
       convoLoading: false,
       nextConversationCursor: null,
       conversationPageLoading: false,
@@ -33,6 +69,27 @@ export const useChatStore = create<ChatState>()(
       messageLoading: false,
 
       setActiveConversation: (id) => set({ activeConversationId: id }),
+
+      openConversation: (conversation) => {
+        set((state) => {
+          const current = state.conversations.find(
+            ({ _id }) => _id === conversation._id,
+          );
+          const latest =
+            current && compareConversations(current, conversation) <= 0
+              ? current
+              : conversation;
+          return {
+            conversations: mergeConversations(
+              [...state.conversations, latest],
+              conversation._id,
+            ),
+            activeConversationId: conversation._id,
+          };
+        });
+        if (!get().messages[conversation._id])
+          void get().fetchMessages(conversation._id);
+      },
 
       reset: () => {
         historyGeneration += 1;
@@ -42,6 +99,7 @@ export const useChatStore = create<ChatState>()(
           conversations: [],
           messages: {},
           activeConversationId: null,
+          outgoingMessages: {},
           convoLoading: false,
           nextConversationCursor: null,
           conversationPageLoading: false,
@@ -181,6 +239,7 @@ export const useChatStore = create<ChatState>()(
 
             const nextCursor = reachedCache ? current?.nextCursor : cursor;
             return {
+              outgoingMessages: clearConfirmedMessages(state.outgoingMessages, fetched),
               messages: {
                 ...state.messages,
                 [activeConversationId]: {
@@ -240,6 +299,7 @@ export const useChatStore = create<ChatState>()(
             const updatedCursor = latest?.nextCursor !== current?.nextCursor ? latest?.nextCursor : cursor;
 
             return {
+              outgoingMessages: clearConfirmedMessages(state.outgoingMessages, processed),
               messages: {
                 ...state.messages,
                 [convoId]: {
@@ -287,25 +347,54 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      sendDirectMessage: async (recipientId, content, imgUrl) => {
-        const { activeConversationId } = get();
+      queueMessage: (conversation, value) => {
         const { user } = useAuthStore.getState();
+        const content = value.trim();
+        if (!user || !content || content.length > 2000) return;
 
-        if (!user) return;
-
-        const savedMessage = await chatService.sendDirectMessage(
-          recipientId, content, imgUrl, activeConversationId ?? undefined,
-        );
-        set((state) => updateMessageState(state, savedMessage, savedMessage.conversationId, user));
+        const pending: PendingMessage = {
+          clientMessageId: crypto.randomUUID(),
+          conversationId: conversation._id,
+          type: conversation.type,
+          senderId: user._id,
+          content,
+          status: "sending",
+        };
+        set((state) => ({
+          outgoingMessages: {
+            ...state.outgoingMessages,
+            [pending.clientMessageId]: pending,
+          },
+        }));
+        void transmit(pending);
       },
 
-      sendGroupMessage: async (conversationId, content, imgUrl) => {
-        const { user } = useAuthStore.getState();
+      retryMessage: (clientMessageId) => {
+        const pending = get().outgoingMessages[clientMessageId];
+        if (pending?.status !== "failed") return;
 
-        if (!user) return;
+        const attempt = {
+          ...pending,
+          status: "sending" as const,
+          error: undefined,
+        };
+        set((state) => ({
+          outgoingMessages: {
+            ...state.outgoingMessages,
+            [clientMessageId]: attempt,
+          },
+        }));
+        void transmit(attempt);
+      },
 
-        const savedMessage = await chatService.sendGroupMessage(conversationId, content, imgUrl);
-        set((state) => updateMessageState(state, savedMessage, conversationId, user));
+      dismissFailedMessage: (clientMessageId) => {
+        set((state) => {
+          if (state.outgoingMessages[clientMessageId]?.status !== "failed")
+            return state;
+          const outgoingMessages = { ...state.outgoingMessages };
+          delete outgoingMessages[clientMessageId];
+          return { outgoingMessages };
+        });
       },
 
       addMessage: async (message) => {
@@ -319,7 +408,9 @@ export const useChatStore = create<ChatState>()(
         const receivedMessage = { ...message, isOwn: message.senderId === user?._id };
         set((state) => {
           const updated = appendMessage(state.messages, convoId, receivedMessage);
-          return updated === state.messages ? state : { messages: updated };
+          const outgoingMessages = clearConfirmedMessages(state.outgoingMessages, [receivedMessage]);
+          if (updated === state.messages && outgoingMessages === state.outgoingMessages) return state;
+          return { messages: updated, outgoingMessages };
         });
       },
 

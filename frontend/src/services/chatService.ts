@@ -1,33 +1,52 @@
 import api from "@/lib/axios";
-import type { Conversation, ConversationResponse, Message, ReadReceipt } from "@/types/chat";
-
-interface FetchMessageProps {
-  messages: Message[];
-  cursor: string | null;
-}
+import type {
+  Conversation,
+  ConversationResponse,
+  Message,
+  PendingMessage,
+  ReadReceipt,
+} from "@/types/chat";
 
 const pageLimit = 50;
 
 export const chatService = {
-    async fetchConversations(cursor?: string): Promise<ConversationResponse> {
-        const res = await api.get("/conversations", { params: { cursor } });
-        return res.data;
-    },
+  async createConversation(
+    type: Conversation["type"],
+    memberIds: string[],
+    name?: string,
+  ) {
+    const res = await api.post<{ conversation: Conversation }>(
+      "/conversations",
+      { type, memberIds, name },
+    );
+    return res.data.conversation;
+  },
 
-    async fetchConversation(id: string): Promise<Conversation> {
-        const res = await api.get<{ conversation: Conversation }>(`/conversations/${id}`);
-        return res.data.conversation;
-    },
-    
-    async fetchMessages(id: string, cursor?: string): Promise<FetchMessageProps> {
-        const res = await api.get(`/conversations/${id}/messages`, {
-            params: { limit: pageLimit, cursor },
-        });
+  async fetchConversations(cursor?: string): Promise<ConversationResponse> {
+    const res = await api.get<ConversationResponse>("/conversations", {
+      params: { cursor },
+    });
+    return res.data;
+  },
 
-        return { messages: res.data.messages, cursor: res.data.nextCursor };
-    },
+  async fetchConversation(id: string) {
+    const res = await api.get<{ conversation: Conversation }>(
+      `/conversations/${id}`,
+    );
+    return res.data.conversation;
+  },
 
-    async markAsSeen(conversationId: string, lastMessageId: string) {
+  async fetchMessages(id: string, cursor?: string) {
+    const res = await api.get<{
+      messages: Message[];
+      nextCursor: string | null;
+    }>(`/conversations/${id}/messages`, {
+      params: { limit: pageLimit, cursor },
+    });
+    return { messages: res.data.messages, cursor: res.data.nextCursor };
+  },
+
+  async markAsSeen(conversationId: string, lastMessageId: string) {
     const res = await api.patch<ReadReceipt | { message: string }>(
       `/conversations/${conversationId}/seen`,
       { lastMessageId },
@@ -35,32 +54,17 @@ export const chatService = {
     return "lastMessageId" in res.data ? res.data : null;
   },
 
-  async sendDirectMessage(
-    recipientId: string,
-    content: string = "",
-    imgUrl?: string,
-    conversationId?: string
-  ) {
-    const res = await api.post("/messages/direct", {
-      recipientId,
-      content,
-      imgUrl,
-      conversationId,
-    });
-
-    return res.data.message;
+  async sendMessage({
+    type,
+    conversationId,
+    content,
+    clientMessageId,
+  }: PendingMessage) {
+    const res = await api.post<{ message: Message }>(
+      `/messages/${type}`,
+      { conversationId, content, clientMessageId },
+      { timeout: 12_000 },
+    );
+    return { message: res.data.message, replayed: res.status === 200 };
   },
-
-  async sendGroupMessage(
-    conversationId: string,
-    content: string = "",
-    imgUrl?: string
-  ) {
-    const res = await api.post("/messages/group", {
-      conversationId,
-      content,
-      imgUrl,
-    });
-    return res.data.message;
-  },
-}
+};

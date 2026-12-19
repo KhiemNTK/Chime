@@ -1,4 +1,4 @@
-import type { Conversation, Message, ReadReceipt } from "./chat";
+import type { Conversation, Message, PendingMessage, ReadReceipt } from "./chat";
 import type { User } from "./user";
 import type { Socket } from "socket.io-client";
 export interface AuthState {
@@ -42,6 +42,7 @@ export interface ChatState {
     }
   >;
   activeConversationId: string | null;
+  outgoingMessages: Record<string, PendingMessage>;
   convoLoading: boolean;
   nextConversationCursor: string | null;
   conversationPageLoading: boolean;
@@ -50,6 +51,7 @@ export interface ChatState {
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
+  openConversation: (conversation: Conversation) => void;
   fetchConversations: (refreshAfterCurrent?: boolean) => Promise<void>;
   fetchConversation: (id: string) => Promise<void>;
   loadMoreConversations: () => Promise<void>;
@@ -57,8 +59,9 @@ export interface ChatState {
   syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
   applyReadReceipt: (receipt: ReadReceipt) => void;
-  sendDirectMessage: (recipientId: string, content: string, imgUrl?: string) => Promise<void>;
-  sendGroupMessage: (conversationId: string, content: string, imgUrl?: string) => Promise<void>;
+  queueMessage: (conversation: Conversation, content: string) => void;
+  retryMessage: (clientMessageId: string) => void;
+  dismissFailedMessage: (clientMessageId: string) => void;
   addMessage: (message: Message) => Promise<void>;
   updateConversation: (conversation: Partial<Conversation>) => void;
 }

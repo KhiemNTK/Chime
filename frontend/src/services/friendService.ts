@@ -7,7 +7,13 @@ export interface FriendDirectory {
   sent: FriendRequest[];
 }
 
+const listFriends = async (signal: AbortSignal) => {
+  const { data } = await api.get<{ formattedFriends: Friend[] }>("/friends", { signal });
+  return data.formattedFriends;
+};
+
 export const friendService = {
+  listFriends,
   async findByUsername(username: string) {
     const { data } = await api.get<{ user: Friend | null }>("/users/search", {
       params: { username },
@@ -17,12 +23,12 @@ export const friendService = {
 
   async loadDirectory(signal: AbortSignal): Promise<FriendDirectory> {
     const [friends, requests] = await Promise.all([
-      api.get<{ formattedFriends: Friend[] }>("/friends", { signal }),
+      listFriends(signal),
       api.get<Pick<FriendDirectory, "received" | "sent">>("/friends/requests", {
         signal,
       }),
     ]);
-    return { friends: friends.data.formattedFriends, ...requests.data };
+    return { friends, ...requests.data };
   },
 
   async sendRequest(to: string) {

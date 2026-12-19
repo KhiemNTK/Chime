@@ -96,7 +96,7 @@ const MessageItem = ({
                   : "bg-muted text-muted-foreground"
               )}
             >
-              {lastMessageStatus}
+              {lastMessageStatus === "seen" ? "Seen" : "Sent"}
             </Badge>
           )}
         </div>

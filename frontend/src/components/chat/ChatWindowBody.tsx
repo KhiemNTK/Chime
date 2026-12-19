@@ -3,15 +3,22 @@ import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import MessageItem from "./MessageItem";
 import { useLayoutEffect, useRef } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
+import { Button } from "../ui/button";
 
 const ChatWindowBody = () => {
   const {
     activeConversationId,
     conversations,
     messages: allMessages,
+    outgoingMessages,
     fetchMessages,
+    retryMessage,
+    dismissFailedMessage,
   } = useChatStore();
   const messages = allMessages[activeConversationId!]?.items ?? [];
+  const pendingMessages = Object.values(outgoingMessages).filter(
+    (message) => message.conversationId === activeConversationId,
+  );
   const reversedMessages = [...messages].reverse();
   const hasMore = allMessages[activeConversationId!]?.hasMore ?? false;
   const selectedConvo = conversations.find((c) => c._id === activeConversationId);
@@ -32,7 +39,7 @@ const ChatWindowBody = () => {
     if (!messagesEndRef.current) return;
 
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [activeConversationId, messages.length]);
+  }, [activeConversationId, messages.length, pendingMessages.length]);
 
   const fetchMoreMessages = async () => {
     if (!activeConversationId) {
@@ -79,7 +86,7 @@ const ChatWindowBody = () => {
     return <ChatWelcomeScreen />;
   }
 
-  if (!messages?.length) {
+  if (!messages.length && !pendingMessages.length) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground ">
         No messages yet.
@@ -96,6 +103,26 @@ const ChatWindowBody = () => {
         className="flex flex-col-reverse overflow-y-auto overflow-x-hidden beautiful-scrollbar"
       >
         <div ref={messagesEndRef}></div>
+        {pendingMessages.length > 0 && (
+          <div className="flex flex-col items-end gap-3 pt-2" aria-live="polite">
+            {pendingMessages.map((message) => (
+              <div key={message.clientMessageId} className="flex max-w-xs flex-col items-end gap-1 lg:max-w-md">
+                <p className="chat-bubble-sent wrap-break-word rounded-lg px-3 py-2 text-sm opacity-80">{message.content}</p>
+                {message.status === "sending" ? (
+                  <span className="text-xs text-muted-foreground">Sending…</span>
+                ) : (
+                  <>
+                    <span className="text-right text-xs text-destructive">{message.error ?? "Failed to send"}</span>
+                    <div className="flex gap-1">
+                      <Button type="button" variant="ghost" size="xs" onClick={() => dismissFailedMessage(message.clientMessageId)}>Dismiss</Button>
+                      <Button type="button" variant="outline" size="xs" onClick={() => retryMessage(message.clientMessageId)}>Retry</Button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         <InfiniteScroll
           dataLength={messages.length}
           next={fetchMoreMessages}

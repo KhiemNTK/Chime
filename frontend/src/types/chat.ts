@@ -57,9 +57,20 @@ export interface Message {
   _id: string;
   conversationId: string;
   senderId: string;
+  clientMessageId?: string;
   content: string | null;
   imgUrl?: string | null;
   updatedAt?: string | null;
   createdAt: string;
   isOwn?: boolean;
+}
+
+export interface PendingMessage {
+  clientMessageId: string;
+  conversationId: string;
+  type: Conversation["type"];
+  senderId: string;
+  content: string;
+  status: "sending" | "failed";
+  error?: string;
 }

@@ -47,15 +47,35 @@ export const appendMessage = (
     return messagesState;
   }
 
+  const merged = [...items, message];
+  const last = items.at(-1);
+  if (last && last._id > message._id) merged.sort((a, b) => a._id.localeCompare(b._id));
+
   return {
     ...messagesState,
     [convoId]: {
       ...current,
-      items: [...items, message],
+      items: merged,
       hasMore: current?.hasMore ?? false,
       nextCursor: current?.nextCursor,
     },
   };
+};
+
+export const clearConfirmedMessages = (
+  outgoing: ChatState["outgoingMessages"],
+  confirmed: Message[],
+): ChatState["outgoingMessages"] => {
+  let remaining = outgoing;
+  for (const message of confirmed) {
+    const id = message.clientMessageId;
+    const pending = id && remaining[id];
+    if (!id || !pending || pending.senderId !== message.senderId ||
+        pending.conversationId !== message.conversationId) continue;
+    if (remaining === outgoing) remaining = { ...outgoing };
+    delete remaining[id];
+  }
+  return remaining;
 };
 
 /** Build a lastMessage patch for a conversation after sending. */
@@ -89,6 +109,7 @@ export const updateMessageState = (state: ChatState, savedMessage: Message, conv
 
   return {
     messages: appendMessage(state.messages, convoId, messageWithOwn),
+    outgoingMessages: clearConfirmedMessages(state.outgoingMessages, [savedMessage]),
     conversations: state.conversations.map((conversation) => {
       if (conversation._id !== convoId || conversation.lastMessage?._id === savedMessage._id ||
           (conversation.lastMessageAt ?? "") > savedMessage.createdAt) {

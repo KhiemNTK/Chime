@@ -13,8 +13,7 @@ import {
   SidebarGroupContent,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar";
-import CreateNewChat from "../chat/CreateNewChat";
-import NewGroupChatModal from "../chat/NewGroupChatModal";
+import CreateConversationDialog from "../chat/CreateConversationDialog";
 import GroupChatList from "../chat/GroupChatList";
 import AddFriendModal from "../chat/AddFriendModal";
 import DirectMessageList from "../chat/DirectMessageList";
@@ -66,7 +65,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         {/* New Chat */}
         <SidebarGroup>
           <SidebarGroupContent>
-            <CreateNewChat />
+            <CreateConversationDialog type="direct" />
           </SidebarGroupContent>
         </SidebarGroup>
 
@@ -76,7 +75,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             <SidebarGroupLabel className="uppercase">
               Group Chat
             </SidebarGroupLabel>
-            <NewGroupChatModal />
+            <CreateConversationDialog type="group" />
           </div>
 
           <SidebarGroupContent>

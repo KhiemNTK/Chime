@@ -56,7 +56,7 @@ const ChatWindowLayout = () => {
       </div>
 
       {/* Footer */}
-      <MessageInput selectedConvo={selectedConvo} />
+      <MessageInput key={selectedConvo._id} selectedConvo={selectedConvo} />
     </SidebarInset>
   );
 };
