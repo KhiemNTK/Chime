@@ -4,30 +4,37 @@ const { Schema } = mongoose;
 const { ObjectId } = Schema.Types;
 
 const userRef = {
-    type: ObjectId,
-    ref: 'User',
+  type: ObjectId,
+  ref: 'User',
 };
 
 const requiredUserRef = {
-    ...userRef,
-    required: true,
+  ...userRef,
+  required: true,
 };
 
-const friendRequestSchema = new Schema({
+const friendRequestSchema = new Schema(
+  {
     from: requiredUserRef,
     to: requiredUserRef,
+    pairKey: { type: String, select: false },
     message: { type: String, maxlength: 300, trim: true },
     status: {
-        type: String,
-        enum: ['pending', 'accepted', 'blocked'],
-        default: 'pending',
+      type: String,
+      enum: ['pending', 'accepted', 'blocked'],
+      default: 'pending',
     },
-},
-    {
-        timestamps: true,
-    });
+  },
+  {
+    timestamps: true,
+  },
+);
 
 friendRequestSchema.index({ from: 1, to: 1 }, { unique: true });
+friendRequestSchema.index(
+  { pairKey: 1 },
+  { unique: true, partialFilterExpression: { status: 'pending', pairKey: { $exists: true } } },
+);
 
 friendRequestSchema.index({ from: 1 });
 
