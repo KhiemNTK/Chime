@@ -10,7 +10,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarGroup,
-  SidebarGroupAction,
   SidebarGroupContent,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar";
@@ -87,10 +86,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
         {/* Dirrect Message */}
         <SidebarGroup>
-          <SidebarGroupLabel className="uppercase">Friend</SidebarGroupLabel>
-          <SidebarGroupAction title="Add Friend" className="cursor-pointer">
-            <AddFriendModal />
-          </SidebarGroupAction>
+          <SidebarGroupLabel className="uppercase">Direct messages</SidebarGroupLabel>
+          <AddFriendModal />
 
           <SidebarGroupContent>
             {convoLoading ? <ConversationSkeleton /> : <DirectMessageList />}

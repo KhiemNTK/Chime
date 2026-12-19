@@ -13,23 +13,12 @@ export interface Friend {
   _id: string;
   username: string;
   displayName: string;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
 }
 export interface FriendRequest {
   _id: string;
-  from?: {
-    _id: string;
-    username: string;
-    displayName: string;
-    avatarUrl?: string;
-  };
-  to?: {
-    _id: string;
-    username: string;
-    displayName: string;
-    avatarUrl?: string;
-  };
-  message: string;
+  from?: Friend | null;
+  to?: Friend | null;
+  message?: string;
   createdAt: string;
-  updatedAt: string;
 }
