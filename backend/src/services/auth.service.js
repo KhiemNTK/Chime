@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import User from '../models/User.js';
 import Session from '../models/Session.js';
+import { hashRefreshToken, isRefreshToken } from './session.service.js';
 
 const ACCESS_TOKEN_TTL = '30m'; // 30 minutes
 const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000; // 14 days in milliseconds
@@ -51,7 +52,7 @@ export const signInService = async (username, password) => {
 
   await Session.create({
     userId: user._id,
-    refreshToken,
+    refreshToken: hashRefreshToken(refreshToken),
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL),
   });
 
@@ -61,8 +62,8 @@ export const signInService = async (username, password) => {
 };
 
 export const signOutService = async (refreshToken) => {
-  if (!refreshToken) return;
-  await Session.deleteOne({ refreshToken });
+  if (!isRefreshToken(refreshToken)) return;
+  await Session.deleteOne({ refreshToken: hashRefreshToken(refreshToken) });
 };
 
 export const refreshTokenService = async (refreshToken) => {
@@ -70,13 +71,16 @@ export const refreshTokenService = async (refreshToken) => {
     throw new HttpError(401, 'Token not found');
   }
 
-  const session = await Session.findOne({ refreshToken }).lean();
+  if (!isRefreshToken(refreshToken)) throw new HttpError(403, 'Invalid refresh token');
+
+  const session = await Session.findOne({
+    refreshToken: hashRefreshToken(refreshToken),
+    expiresAt: { $gt: new Date() },
+  })
+    .select('userId')
+    .lean();
   if (!session) {
     throw new HttpError(403, 'Invalid refresh token');
-  }
-
-  if (new Date(session.expiresAt) < new Date()) {
-    throw new HttpError(403, 'Refresh token expired');
   }
 
   const accessToken = jwt.sign({ userId: session.userId }, process.env.ACCESS_TOKEN_SECRET, {

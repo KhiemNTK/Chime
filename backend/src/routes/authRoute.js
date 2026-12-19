@@ -1,14 +1,25 @@
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { refreshToken, signIn, signOut, signUp } from '../controllers/authController.js';
 
 const router = express.Router();
 
-router.post('/signup', signUp);
+const limitAuthRequests = (limit, windowMs) =>
+  rateLimit({
+    windowMs,
+    limit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { message: 'Too many requests. Try again later.' },
+  });
 
-router.post('/signin', signIn);
+const minute = 60 * 1000;
+router.post('/signup', limitAuthRequests(5, 60 * minute), signUp);
+
+router.post('/signin', limitAuthRequests(15, 15 * minute), signIn);
 
 router.post('/signout', signOut);
 
-router.post('/refresh', refreshToken);
+router.post('/refresh', limitAuthRequests(60, 15 * minute), refreshToken);
 
 export default router;

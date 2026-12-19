@@ -1,12 +1,10 @@
 import mongoose from 'mongoose';
-import dotenv from 'dotenv';
 
 export const connectDB = async () => {
-    try {
-        await mongoose.connect(process.env.MONGODB_CONNECTION_STRING);
-        console.log("Connected to database successfully");
-    } catch (error){
-        console.log("Error connecting to database", error);
-        process.exit(1);
-    }
+  await mongoose.connect(process.env.MONGODB_CONNECTION_STRING);
+  const topology = await mongoose.connection.db.admin().command({ hello: 1 });
+  if (!topology.setName && topology.msg !== 'isdbgrid') {
+    throw new Error('MongoDB must be a replica set or sharded cluster to support transactions');
+  }
+  console.log('Connected to MongoDB with transaction support');
 };

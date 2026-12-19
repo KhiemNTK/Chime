@@ -14,9 +14,18 @@ import fs from 'fs';
 import { app, server } from './socket/index.js';
 import { globalErrorHandler } from './middlewares/errorHandler.js';
 import Conversation from './models/Conversation.js';
+import Friend from './models/Friend.js';
+import FriendRequest from './models/FriendRequest.js';
+import Session from './models/Session.js';
+import { migrateLegacyRefreshTokens } from './services/session.service.js';
 
 //const app = express();
 const PORT = process.env.PORT || 5001;
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 0);
+if (!Number.isSafeInteger(proxyHops) || proxyHops < 0) {
+  throw new Error('TRUST_PROXY_HOPS must be a non-negative integer');
+}
+if (proxyHops > 0) app.set('trust proxy', proxyHops);
 
 //middlewares
 app.use(express.json());
@@ -48,13 +57,18 @@ app.use(globalErrorHandler);
 
 // Database connection
 connectDB()
-  .then(() => Conversation.createIndexes())
+  .then(() =>
+    Promise.all(
+      [Conversation, Friend, FriendRequest, Session].map((model) => model.createIndexes()),
+    ),
+  )
+  .then(migrateLegacyRefreshTokens)
   .then(() => {
     server.listen(PORT, () => {
       console.log(`Server is running on port ${PORT}`);
     });
   })
   .catch((error) => {
-    console.error('Error preparing conversation indexes', error);
+    console.error('Backend startup failed:', error.message);
     process.exit(1);
   });
