@@ -1,0 +1,47 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --prefix backend
+      - name: Start MongoDB replica set
+        run: |
+          docker run --detach --name chime-mongo --publish 127.0.0.1:27077:27077 mongo:8.0 mongod --port 27077 --replSet chime-ci --bind_ip_all
+          for attempt in $(seq 1 30); do
+            if docker exec chime-mongo mongosh --quiet --port 27077 --eval 'db.adminCommand({ping: 1})'; then break; fi
+            sleep 1
+          done
+          docker exec chime-mongo mongosh --quiet --port 27077 --eval 'rs.initiate({_id: "chime-ci", members: [{_id: 0, host: "127.0.0.1:27077"}]})'
+          for attempt in $(seq 1 30); do
+            if docker exec chime-mongo mongosh --quiet --port 27077 --eval 'if (!db.hello().isWritablePrimary) quit(1)'; then exit 0; fi
+            sleep 1
+          done
+          docker logs chime-mongo
+          exit 1
+      - run: npm test --prefix backend
+        env:
+          CHIME_TEST_MONGO_PORT: 27077
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend

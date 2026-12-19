@@ -12,6 +12,12 @@ import Session from '../src/models/Session.js';
 import User from '../src/models/User.js';
 import { refreshTokenService, signOutService } from '../src/services/auth.service.js';
 import {
+  getConversationsService,
+  getConversationService,
+} from '../src/services/conversation.service.js';
+import { getConversationsQuerySchema } from '../src/validations/conversation.validation.js';
+import { checkGroupFriendship } from '../src/middlewares/friendMiddleware.js';
+import {
   acceptFriendRequestService,
   blockUserService,
   declineFriendRequestService,
@@ -48,6 +54,59 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
     })),
   );
   const [first, second, third] = users.map((user) => user._id);
+
+  await t.test(
+    'conversation pages keep a stable order across equal and null timestamps',
+    async () => {
+      const timestamp = new Date('2026-01-01T00:00:00.000Z');
+      const groups = await Conversation.create(
+        [null, null, timestamp, timestamp, new Date(timestamp.getTime() + 1)].map(
+          (lastMessageAt) => ({
+            type: 'group',
+            group: { name: 'Pagination fixture', createdBy: first },
+            participants: [first, second, third].map((userId) => ({ userId })),
+            lastMessageAt,
+            seenBy: [second],
+            unreadCounts: { [first]: 2, [second]: 7 },
+            lastMessage: {
+              _id: String(new mongoose.Types.ObjectId()),
+              senderId: second,
+              content: 'Preview',
+            },
+          }),
+        ),
+      );
+      const pages = [];
+      let cursor;
+      do {
+        const query = getConversationsQuerySchema.parse({ limit: '2', cursor });
+        const page = await getConversationsService(first, query.limit, query.cursor);
+        pages.push(...page.conversations);
+        cursor = page.nextCursor;
+      } while (cursor);
+
+      const expected = [groups[4], groups[3], groups[2], groups[1], groups[0]].map((item) =>
+        String(item._id),
+      );
+      assert.deepEqual(
+        pages.map((item) => String(item._id)),
+        expected,
+      );
+      assert.deepEqual(pages[0].unreadCounts, { [first]: 2 });
+      assert.equal(pages[0].lastMessage.sender.displayName, 'second');
+      assert.ok(pages[0].seenBy[0].equals(second));
+
+      const conversation = await getConversationService(first, groups[0]._id);
+      assert.ok(conversation._id.equals(groups[0]._id));
+      await assert.rejects(getConversationService(new mongoose.Types.ObjectId(), groups[0]._id), {
+        status: 404,
+      });
+      assert.equal(
+        await Conversation.collection.indexExists('participants.userId_1_lastMessageAt_-1__id_-1'),
+        true,
+      );
+    },
+  );
 
   await t.test(
     'opposite invites leave one pending request and acceptance can be retried',
@@ -133,6 +192,31 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
     assert.equal(stored.unreadCounts.get(String(third)), 2);
     assert.ok(messages.some((message) => String(message._id) === stored.lastMessage._id));
   });
+
+  await t.test(
+    'group friendship checks query both sides of the pair in one read',
+    async (caseTest) => {
+      const center = new mongoose.Types.ObjectId('200000000000000000000000');
+      const left = new mongoose.Types.ObjectId('100000000000000000000000');
+      const right = new mongoose.Types.ObjectId('300000000000000000000000');
+      await Friend.create([
+        { userA: left, userB: center, requester: left, status: 'accepted' },
+        { userA: center, userB: right, requester: center, status: 'accepted' },
+      ]);
+      const find = caseTest.mock.method(Friend, 'find', Friend.find);
+      const next = caseTest.mock.fn();
+      await checkGroupFriendship(
+        {
+          user: { _id: center },
+          body: { type: 'group', memberIds: [String(left), String(right)] },
+        },
+        {},
+        next,
+      );
+      assert.equal(next.mock.callCount(), 1);
+      assert.equal(find.mock.callCount(), 1);
+    },
+  );
 
   await t.test('existing refresh tokens migrate once without invalidating the cookie', async () => {
     process.env.ACCESS_TOKEN_SECRET = 'test-only-signing-key';
