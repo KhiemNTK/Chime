@@ -1,6 +1,6 @@
-import Message from '../models/Message.js';
-import Conversation from '../models/Conversation.js';
-import { emitToConversationParticipants } from '../socket/conversationRooms.js';
+import Message from '#app/models/Message';
+import Conversation from '#app/models/Conversation';
+import { emitToConversationParticipants } from '#app/socket/conversationRooms';
 
 export const normalizeUnreadCounts = (counts) =>
   counts instanceof Map ? Object.fromEntries(counts) : (counts ?? {});
@@ -27,7 +27,7 @@ export const updateConversationAfterCreateMessage = (message, senderId, particip
       lastMessageAt: message.createdAt,
       lastMessage: {
         _id: message._id,
-        content: message.content,
+        content: message.content || message.attachment?.name,
         senderId,
         createdAt: message.createdAt,
       },
@@ -62,6 +62,7 @@ export const processMessageCreation = async (
   content,
   session,
   clientMessageId,
+  attachment,
 ) => {
   const [message] = await Message.create(
     [
@@ -70,6 +71,7 @@ export const processMessageCreation = async (
         senderId,
         content,
         clientMessageId,
+        attachment,
       },
     ],
     { session },

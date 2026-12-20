@@ -1,6 +1,6 @@
-import * as authService from '../services/auth.service.js';
-import { signUpSchema, signInSchema } from '../validations/auth.validation.js';
-import { getCookieOptions } from '../utils/index.js';
+import * as authService from '#app/services/auth.service';
+import { signUpSchema, signInSchema } from '#app/validations/auth.validation';
+import { getCookieOptions } from '#app/utils/index';
 
 export const signUp = async (req, res) => {
   const validatedData = signUpSchema.parse(req.body);

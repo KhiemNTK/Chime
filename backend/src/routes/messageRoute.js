@@ -1,5 +1,5 @@
 import express from 'express';
-import { sendDirectMessage, sendGroupMessage } from '../controllers/messageController.js';
+import { sendDirectMessage, sendGroupMessage } from '#app/controllers/messageController';
 
 const router = express.Router();
 

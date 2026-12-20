@@ -3,6 +3,13 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 const { ObjectId } = Schema.Types;
 
+const attachmentSchema = new Schema({
+  _id: { type: ObjectId, required: true },
+  name: { type: String, required: true },
+  contentType: { type: String, required: true },
+  size: { type: Number, required: true },
+});
+
 const messageSchema = new Schema(
   {
     conversationId: {
@@ -20,9 +27,12 @@ const messageSchema = new Schema(
     clientMessageId: { type: String },
     content: {
       type: String,
-      required: true,
+      required() {
+        return !this.attachment;
+      },
       trim: true,
     },
+    attachment: attachmentSchema,
     imgUrl: {
       type: String,
     },

@@ -1,14 +1,14 @@
-import Conversation from '../models/Conversation.js';
-import Message from '../models/Message.js';
-import { io } from '../socket/index.js';
-import { emitToConversationParticipants } from '../socket/conversationRooms.js';
-import { HttpError } from './auth.service.js';
-import { formatLastMessage, normalizeUnreadCounts } from '../utils/messageHelper.js';
+import Conversation from '#app/models/Conversation';
+import Message from '#app/models/Message';
+import { io } from '#app/socket/index';
+import { emitToConversationParticipants } from '#app/socket/conversationRooms';
+import { HttpError } from '#app/services/auth.service';
+import { formatLastMessage, normalizeUnreadCounts } from '#app/utils/messageHelper';
 import {
   getOrCreateDirectConversation,
   requireDirectFriendship,
   retryDirectPairConflict,
-} from './direct-conversation.service.js';
+} from '#app/services/direct-conversation.service';
 
 export const createConversationService = async (userId, data) => {
   const { type, name, memberIds } = data;
@@ -146,7 +146,7 @@ export const getConversationService = async (userId, conversationId) => {
   return formatSidebarConversation(conversation);
 };
 
-const requireConversationMember = async (conversationId, userId) => {
+export const requireConversationMember = async (conversationId, userId) => {
   const isParticipant = await Conversation.exists({
     _id: conversationId,
     'participants.userId': userId,

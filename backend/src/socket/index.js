@@ -1,8 +1,8 @@
 import { Server } from 'socket.io';
 import http from 'node:http';
 import express from 'express';
-import { socketAuthMiddleware } from '../middlewares/socketMiddleware.js';
-import { userRoom } from './conversationRooms.js';
+import { socketAuthMiddleware } from '#app/middlewares/socketMiddleware';
+import { userRoom } from '#app/socket/conversationRooms';
 
 const app = express();
 const server = http.createServer(app);

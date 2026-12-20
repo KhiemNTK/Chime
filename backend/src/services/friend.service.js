@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
-import Friend from '../models/Friend.js';
-import FriendRequest from '../models/FriendRequest.js';
-import User from '../models/User.js';
-import { getSortedIds } from '../utils/messageHelper.js';
-import { HttpError } from './auth.service.js';
+import Friend from '#app/models/Friend';
+import FriendRequest from '#app/models/FriendRequest';
+import User from '#app/models/User';
+import { getSortedIds } from '#app/utils/messageHelper';
+import { HttpError } from '#app/services/auth.service';
 
 const friendPair = (first, second) => {
   const [userA, userB] = getSortedIds(first.toString(), second.toString());

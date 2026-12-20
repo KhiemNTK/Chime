@@ -1,7 +1,7 @@
-import * as conversationService from '../services/conversation.service.js';
-import { io } from '../socket/index.js';
-import { emitToConversationParticipants, userRoom } from '../socket/conversationRooms.js';
-import { updateGroup } from '../services/group.service.js';
+import * as conversationService from '#app/services/conversation.service';
+import { io } from '#app/socket/index';
+import { emitToConversationParticipants, userRoom } from '#app/socket/conversationRooms';
+import { updateGroup } from '#app/services/group.service';
 import {
   createConversationSchema,
   getConversationsQuerySchema,
@@ -10,7 +10,7 @@ import {
   objectIdSchema,
   searchMessagesQuerySchema,
   updateGroupSchema,
-} from '../validations/conversation.validation.js';
+} from '#app/validations/conversation.validation';
 
 export const validateCreateConversation = (req, res, next) => {
   req.body = createConversationSchema.parse(req.body);

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import Session from '../models/Session.js';
+import Session from '#app/models/Session';
 
 const rawTokenPattern = /^[a-f0-9]{128}$/;
 const digestPrefix = 'sha256:';

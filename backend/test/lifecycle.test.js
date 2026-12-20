@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import express from 'express';
 import { Server } from 'socket.io';
-import { configureLifecycle } from '../src/libs/lifecycle.js';
+import { configureLifecycle } from '#app/libs/lifecycle';
 
 test('liveness, MongoDB readiness, and HTTP drain before database close', async (t) => {
   const app = express();

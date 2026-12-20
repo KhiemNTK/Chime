@@ -1,6 +1,6 @@
-import { HttpError } from '../services/auth.service.js';
-import { findNonFriendIds } from '../services/friend.service.js';
-import { MAX_GROUP_PARTICIPANTS } from '../validations/conversation.validation.js';
+import { HttpError } from '#app/services/auth.service';
+import { findNonFriendIds } from '#app/services/friend.service';
+import { MAX_GROUP_PARTICIPANTS } from '#app/validations/conversation.validation';
 
 export const checkGroupFriendship = async (req, res, next) => {
   if (req.body.type !== 'group') return next();

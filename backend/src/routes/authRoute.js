@@ -1,6 +1,6 @@
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { refreshToken, signIn, signOut, signUp } from '../controllers/authController.js';
+import { refreshToken, signIn, signOut, signUp } from '#app/controllers/authController';
 
 const router = express.Router();
 

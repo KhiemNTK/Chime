@@ -4,16 +4,12 @@ import test from 'node:test';
 import bcrypt from 'bcrypt';
 import express from 'express';
 import mongoose from 'mongoose';
-import Session from '../src/models/Session.js';
-import User from '../src/models/User.js';
-import { globalErrorHandler } from '../src/middlewares/errorHandler.js';
-import authRoute from '../src/routes/authRoute.js';
-import {
-  refreshTokenService,
-  signInService,
-  signOutService,
-} from '../src/services/auth.service.js';
-import { hashRefreshToken, migrateLegacyRefreshTokens } from '../src/services/session.service.js';
+import Session from '#app/models/Session';
+import User from '#app/models/User';
+import { globalErrorHandler } from '#app/middlewares/errorHandler';
+import authRoute from '#app/routes/authRoute';
+import { refreshTokenService, signInService, signOutService } from '#app/services/auth.service';
+import { hashRefreshToken, migrateLegacyRefreshTokens } from '#app/services/session.service';
 
 test('refresh and sign-out look up the digest of the issued cookie', async (t) => {
   const userId = new mongoose.Types.ObjectId();

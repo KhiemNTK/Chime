@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import User from '../models/User.js';
+import User from '#app/models/User';
 
 export const socketAuthMiddleware = async (socket, next) => {
   try {

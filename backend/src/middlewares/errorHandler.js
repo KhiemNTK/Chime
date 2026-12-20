@@ -1,5 +1,5 @@
 import { ZodError } from 'zod';
-import { HttpError } from '../services/auth.service.js';
+import { HttpError } from '#app/services/auth.service';
 
 export const globalErrorHandler = (err, req, res, next) => {
   // Handle Zod Error

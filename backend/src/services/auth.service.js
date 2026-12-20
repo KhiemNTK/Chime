@@ -1,9 +1,9 @@
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import User from '../models/User.js';
-import Session from '../models/Session.js';
-import { hashRefreshToken, isRefreshToken } from './session.service.js';
+import User from '#app/models/User';
+import Session from '#app/models/Session';
+import { hashRefreshToken, isRefreshToken } from '#app/services/session.service';
 
 const ACCESS_TOKEN_TTL = '30m'; // 30 minutes
 const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000; // 14 days in milliseconds

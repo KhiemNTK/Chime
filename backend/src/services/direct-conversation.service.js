@@ -1,7 +1,7 @@
-import Conversation from '../models/Conversation.js';
-import Friend from '../models/Friend.js';
-import { getSortedIds } from '../utils/messageHelper.js';
-import { HttpError } from './auth.service.js';
+import Conversation from '#app/models/Conversation';
+import Friend from '#app/models/Friend';
+import { getSortedIds } from '#app/utils/messageHelper';
+import { HttpError } from '#app/services/auth.service';
 
 export const requireDirectFriendship = async (senderId, recipientId, session) => {
   const sender = senderId.toString();

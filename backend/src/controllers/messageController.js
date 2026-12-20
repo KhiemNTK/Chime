@@ -1,29 +1,27 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import Conversation from '../models/Conversation.js';
-import Message from '../models/Message.js';
-import { HttpError } from '../services/auth.service.js';
+import Conversation from '#app/models/Conversation';
+import Message from '#app/models/Message';
+import { HttpError } from '#app/services/auth.service';
 import {
   getOrCreateDirectConversation,
   requireDirectFriendship,
   retryDirectPairConflict,
-} from '../services/direct-conversation.service.js';
-import { objectIdSchema } from '../validations/conversation.validation.js';
-import { emitNewMessage, processMessageCreation } from '../utils/messageHelper.js';
-import { io } from '../socket/index.js';
+} from '#app/services/direct-conversation.service';
+import { objectIdSchema } from '#app/validations/conversation.validation';
+import { clientMessageIdSchema } from '#app/validations/attachment.validation';
+import { consumeAttachment, prepareAttachment } from '#app/services/attachment.service';
+import { emitNewMessage, processMessageCreation } from '#app/utils/messageHelper';
+import { io } from '#app/socket/index';
 
-const contentSchema = z
-  .string()
-  .trim()
-  .min(1, 'Content is required')
-  .max(2000, 'Message is too long');
 const messageFields = {
-  content: contentSchema,
-  clientMessageId: z
-    .uuidv4()
-    .transform((id) => id.toLowerCase())
-    .optional(),
+  content: z.string().trim().max(2000, 'Message is too long').default(''),
+  clientMessageId: clientMessageIdSchema.optional(),
+  attachmentId: objectIdSchema.optional(),
 };
+const hasContent = ({ content, attachmentId }) => !!(content || attachmentId);
+const canAttach = ({ attachmentId, conversationId, clientMessageId }) =>
+  !attachmentId || !!(conversationId && clientMessageId);
 const directMessageSchema = z
   .object({
     ...messageFields,
@@ -32,8 +30,13 @@ const directMessageSchema = z
   })
   .refine(({ conversationId, recipientId }) => conversationId || recipientId, {
     message: 'Recipient ID or Conversation ID is required',
-  });
-const groupMessageSchema = z.object({ ...messageFields, conversationId: objectIdSchema });
+  })
+  .refine(hasContent, 'Enter a message or attach a file')
+  .refine(canAttach, 'Attachments require a conversation ID and client message ID');
+const groupMessageSchema = z
+  .object({ ...messageFields, conversationId: objectIdSchema })
+  .refine(hasContent, 'Enter a message or attach a file')
+  .refine(canAttach, 'Attachments require a client message ID');
 
 const findConversationForSender = async (conversationId, type, senderId, session) => {
   const conversation = await Conversation.findOne({
@@ -48,7 +51,15 @@ const findConversationForSender = async (conversationId, type, senderId, session
   return conversation;
 };
 
-const sendMessage = async (res, senderId, { content, clientMessageId }, resolveConversation) => {
+const sendMessage = async (
+  res,
+  senderId,
+  { content, clientMessageId, attachmentId, conversationId },
+  resolveConversation,
+) => {
+  const upload =
+    attachmentId &&
+    (await prepareAttachment(conversationId, senderId, attachmentId, clientMessageId));
   const save = () =>
     retryDirectPairConflict(() =>
       mongoose.connection.transaction(async (session) => {
@@ -60,7 +71,10 @@ const sendMessage = async (res, senderId, { content, clientMessageId }, resolveC
             clientMessageId,
           }).session(session);
           if (existing) {
-            if (existing.content !== content) {
+            if (
+              existing.content !== content ||
+              existing.attachment?._id.toString() !== attachmentId
+            ) {
               throw new HttpError(
                 409,
                 'This message ID has already been used for different content',
@@ -69,7 +83,15 @@ const sendMessage = async (res, senderId, { content, clientMessageId }, resolveC
             return { message: existing, updatedConversation: null };
           }
         }
-        return processMessageCreation(conversation, senderId, content, session, clientMessageId);
+        const attachment = attachmentId ? await consumeAttachment(upload, session) : undefined;
+        return processMessageCreation(
+          conversation,
+          senderId,
+          content,
+          session,
+          clientMessageId,
+          attachment,
+        );
       }),
     );
 
@@ -87,7 +109,7 @@ export const sendDirectMessage = async (req, res) => {
   const { recipientId, conversationId, ...message } = directMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  return sendMessage(res, senderId, message, async (session) => {
+  return sendMessage(res, senderId, { ...message, conversationId }, async (session) => {
     if (!conversationId) {
       await requireDirectFriendship(senderId, recipientId, session);
       return getOrCreateDirectConversation(senderId, recipientId, session);
@@ -127,7 +149,7 @@ export const sendGroupMessage = async (req, res) => {
   const { conversationId, ...message } = groupMessageSchema.parse(req.body);
   const senderId = req.user._id;
 
-  return sendMessage(res, senderId, message, (session) =>
+  return sendMessage(res, senderId, { ...message, conversationId }, (session) =>
     findConversationForSender(conversationId, 'group', senderId, session),
   );
 };

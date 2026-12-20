@@ -291,7 +291,8 @@
         "responses": {
           "201": { "description": "Message saved" },
           "200": { "description": "Existing message returned for the same clientMessageId" },
-          "409": { "description": "clientMessageId already used for different content" }
+          "409": { "description": "Send conflicts with an earlier message or the upload metadata" },
+          "410": { "description": "Attachment upload expired or is unavailable" }
         },
         "requestBody": {
           "content": {
@@ -310,6 +311,7 @@
                     "format": "uuid",
                     "description": "Reuse the same ID when retrying a send"
                   },
+                  "attachmentId": { "type": "string", "description": "Completed upload for this conversation and clientMessageId" },
                   "content": {
                     "type": "string"
                   }
@@ -437,6 +439,49 @@
         }
       }
     },
+    "/conversations/{conversationId}/attachments": {
+      "post": {
+        "summary": "Prepare a private attachment upload to S3",
+        "tags": ["Messages"],
+        "parameters": [{ "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["clientMessageId", "name", "size", "checksum"],
+            "properties": {
+              "clientMessageId": { "type": "string", "format": "uuid" },
+              "name": { "type": "string", "maxLength": 180 },
+              "size": { "type": "integer", "minimum": 1, "maximum": 10485760 },
+              "checksum": { "type": "string", "description": "Base64 SHA-256 checksum" }
+            }
+          } } }
+        },
+        "responses": {
+          "201": { "description": "attachmentId, S3 POST URL, and multipart form fields. Append the file after all fields." },
+          "400": { "description": "Invalid file metadata" },
+          "403": { "description": "Conversation membership required" },
+          "429": { "description": "Upload request limit exceeded" },
+          "503": { "description": "File attachments are not configured" }
+        }
+      }
+    },
+    "/conversations/{conversationId}/messages/{messageId}/attachment": {
+      "get": {
+        "summary": "Get a short-lived attachment URL",
+        "tags": ["Messages"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "messageId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "disposition", "in": "query", "schema": { "type": "string", "enum": ["preview", "download"] } }
+        ],
+        "responses": {
+          "200": { "description": "Signed URL valid for 60 seconds" },
+          "403": { "description": "Conversation membership required" },
+          "404": { "description": "Attachment not found" }
+        }
+      }
+    },
     "/conversations/{conversationId}/messages/{messageId}/context": {
       "get": {
         "summary": "Load a window of messages around a selected result",
@@ -526,7 +571,8 @@
         "responses": {
           "201": { "description": "Message saved" },
           "200": { "description": "Existing message returned for the same clientMessageId" },
-          "409": { "description": "clientMessageId already used for different content" }
+          "409": { "description": "Send conflicts with an earlier message or the upload metadata" },
+          "410": { "description": "Attachment upload expired or is unavailable" }
         },
         "requestBody": {
           "content": {
@@ -542,6 +588,7 @@
                     "format": "uuid",
                     "description": "Reuse the same ID when retrying a send"
                   },
+                  "attachmentId": { "type": "string", "description": "Completed upload for this conversation and clientMessageId" },
                   "content": {
                     "type": "string"
                   }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import Friend from '../models/Friend.js';
-import User from '../models/User.js';
-import { getSortedIds } from '../utils/messageHelper.js';
+import Friend from '#app/models/Friend';
+import User from '#app/models/User';
+import { getSortedIds } from '#app/utils/messageHelper';
 
 const usernameSchema = z.string().trim().min(1, 'Username is required').toLowerCase();
 

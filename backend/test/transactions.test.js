@@ -1,44 +1,48 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { sendGroupMessage } from '../src/controllers/messageController.js';
-import { createConversation, manageGroup } from '../src/controllers/conversationController.js';
-import { io } from '../src/socket/index.js';
-import { connectDB } from '../src/libs/db.js';
-import Conversation from '../src/models/Conversation.js';
-import Friend from '../src/models/Friend.js';
-import FriendRequest from '../src/models/FriendRequest.js';
-import Message from '../src/models/Message.js';
-import Session from '../src/models/Session.js';
-import User from '../src/models/User.js';
-import { refreshTokenService, signOutService } from '../src/services/auth.service.js';
+import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { sendGroupMessage } from '#app/controllers/messageController';
+import { createConversation, manageGroup } from '#app/controllers/conversationController';
+import { io } from '#app/socket/index';
+import { connectDB } from '#app/libs/db';
+import Conversation from '#app/models/Conversation';
+import AttachmentUpload from '#app/models/AttachmentUpload';
+import Friend from '#app/models/Friend';
+import FriendRequest from '#app/models/FriendRequest';
+import Message from '#app/models/Message';
+import Session from '#app/models/Session';
+import User from '#app/models/User';
+import { refreshTokenService, signOutService } from '#app/services/auth.service';
 import {
   getConversationsService,
   getConversationService,
   getMessageContextService,
   getMessagesService,
   searchMessagesService,
-} from '../src/services/conversation.service.js';
+} from '#app/services/conversation.service';
 import {
   getConversationsQuerySchema,
   searchMessagesQuerySchema,
-} from '../src/validations/conversation.validation.js';
-import { checkGroupFriendship } from '../src/middlewares/friendMiddleware.js';
+} from '#app/validations/conversation.validation';
+import { checkGroupFriendship } from '#app/middlewares/friendMiddleware';
 import {
   acceptFriendRequestService,
   blockUserService,
   declineFriendRequestService,
   sendFriendRequestService,
-} from '../src/services/friend.service.js';
-import { hashRefreshToken, migrateLegacyRefreshTokens } from '../src/services/session.service.js';
-import { protectedRoute } from '../src/middlewares/authMiddleware.js';
-import { globalErrorHandler } from '../src/middlewares/errorHandler.js';
-import friendRoute from '../src/routes/friendRoute.js';
-import userRoute from '../src/routes/userRoute.js';
+} from '#app/services/friend.service';
+import { hashRefreshToken, migrateLegacyRefreshTokens } from '#app/services/session.service';
+import { protectedRoute } from '#app/middlewares/authMiddleware';
+import { globalErrorHandler } from '#app/middlewares/errorHandler';
+import friendRoute from '#app/routes/friendRoute';
+import conversationRoute from '#app/routes/conversationRoute';
+import messageRoute from '#app/routes/messageRoute';
+import userRoute from '#app/routes/userRoute';
 
 const port = process.env.CHIME_TEST_MONGO_PORT;
 
@@ -57,7 +61,9 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
   });
   await connectDB();
   await Promise.all(
-    [Conversation, Friend, FriendRequest, Message, Session, User].map((model) => model.init()),
+    [AttachmentUpload, Conversation, Friend, FriendRequest, Message, Session, User].map((model) =>
+      model.init(),
+    ),
   );
 
   const users = await User.create(
@@ -612,6 +618,137 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       await assert.rejects(getMessageContextService(conversation._id, unrelated._id, first), {
         status: 404,
       });
+    },
+  );
+
+  await t.test(
+    'private S3 attachment uploads are validated and consumed once',
+    async (caseTest) => {
+      const secret = 'attachment-test-signing-key';
+      const fixtureEnv = {
+        ACCESS_TOKEN_SECRET: secret,
+        AWS_REGION: 'us-east-1',
+        AWS_ACCESS_KEY_ID: 'attachment-test-key-id',
+        AWS_SECRET_ACCESS_KEY: 'attachment-test-secret',
+        AWS_PROFILE: undefined,
+        AWS_SESSION_TOKEN: undefined,
+        S3_ATTACHMENTS_BUCKET: 'chime-attachment-test',
+      };
+      for (const [name, value] of Object.entries(fixtureEnv)) {
+        const previous = process.env[name];
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+        caseTest.after(() => {
+          if (previous === undefined) delete process.env[name];
+          else process.env[name] = previous;
+        });
+      }
+
+      const conversation = await Conversation.create({
+        type: 'group',
+        group: { name: 'Attachment fixture', createdBy: first },
+        participants: [{ userId: first }, { userId: second }],
+      });
+      const app = express();
+      app.use(express.json(), protectedRoute);
+      app.use('/conversations', conversationRoute);
+      app.use('/messages', messageRoute);
+      app.use(globalErrorHandler);
+      const http = app.listen(0, '127.0.0.1');
+      caseTest.after(() => new Promise((resolve) => http.close(resolve)));
+      await once(http, 'listening');
+
+      const call = async (path, userId, body) => {
+        const response = await fetch(`http://127.0.0.1:${http.address().port}${path}`, {
+          method: body ? 'POST' : 'GET',
+          headers: {
+            Authorization: `Bearer ${jwt.sign({ userId }, secret)}`,
+            ...(body && { 'Content-Type': 'application/json' }),
+          },
+          body: body && JSON.stringify(body),
+        });
+        return {
+          status: response.status,
+          cache: response.headers.get('cache-control'),
+          data: await response.json(),
+        };
+      };
+
+      const base = `/conversations/${conversation._id}`;
+      const clientMessageId = randomUUID();
+      const checksum = createHash('sha256').update('hello').digest('base64');
+      const file = { clientMessageId, checksum, size: 5, name: 'Notes.txt' };
+      assert.equal((await call(`${base}/attachments`, third, file)).status, 403);
+      assert.equal(
+        (await call(`${base}/attachments`, first, { ...file, size: 11 * 1024 ** 2 })).status,
+        400,
+      );
+      assert.equal(
+        (await call(`${base}/attachments`, first, { ...file, name: 'image.svg' })).status,
+        400,
+      );
+      const signed = await call(`${base}/attachments`, first, file);
+      assert.equal(signed.status, 201);
+      assert.equal(signed.cache, 'no-store');
+      const { attachmentId, fields } = signed.data;
+      const policy = JSON.parse(Buffer.from(fields.Policy, 'base64'));
+      assert.ok(
+        policy.conditions.some((condition) => condition['x-amz-checksum-sha256'] === checksum),
+      );
+      assert.ok(
+        policy.conditions.some(
+          (condition) => JSON.stringify(condition) === '["content-length-range",5,5]',
+        ),
+      );
+      assert.equal(fields.key, `attachments/${attachmentId}`);
+      const metadata = { ContentLength: 5, ContentType: 'text/plain', ChecksumSHA256: 'wrong' };
+      const head = caseTest.mock.method(S3Client.prototype, 'send', async (command) => {
+        assert.ok(command instanceof HeadObjectCommand);
+        assert.equal(command.input.Key, fields.key);
+        assert.equal(command.input.ChecksumMode, 'ENABLED');
+        return metadata;
+      });
+      const body = { conversationId: String(conversation._id), clientMessageId, attachmentId };
+      assert.equal((await call('/messages/group', second, body)).status, 410);
+      assert.equal((await call('/messages/group', first, body)).status, 409);
+      assert.equal(await Message.countDocuments({ conversationId: conversation._id }), 0);
+      metadata.ChecksumSHA256 = checksum;
+      const attempts = await Promise.all([
+        call('/messages/group', first, body),
+        call('/messages/group', first, body),
+      ]);
+      assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 201]);
+      const sent = attempts.find(({ status }) => status === 201);
+      const verificationCount = head.mock.callCount();
+      const replayed = await call('/messages/group', first, body);
+      assert.equal(replayed.status, 200);
+      assert.equal(replayed.data.message._id, sent.data.message._id);
+      assert.equal(head.mock.callCount(), verificationCount);
+      assert.equal(await AttachmentUpload.countDocuments({ _id: attachmentId }), 0);
+      assert.equal(await Message.countDocuments({ conversationId: conversation._id }), 1);
+      assert.equal(
+        (await Conversation.findById(conversation._id)).lastMessage.content,
+        'Notes.txt',
+      );
+      assert.deepEqual(sent.data.message.attachment, {
+        _id: attachmentId,
+        name: file.name,
+        contentType: 'text/plain',
+        size: 5,
+      });
+
+      const attachment = `${base}/messages/${sent.data.message._id}/attachment`;
+      const download = await call(`${attachment}?disposition=preview`, second);
+      assert.equal(download.status, 200);
+      assert.equal(download.cache, 'no-store');
+      const url = new URL(download.data.url);
+      assert.equal(url.searchParams.get('X-Amz-Expires'), '60');
+      assert.match(url.searchParams.get('response-content-disposition'), /^attachment;/);
+      await Conversation.updateOne(
+        { _id: conversation._id },
+        { $pull: { participants: { userId: second } } },
+      );
+      assert.equal((await call(attachment, second)).status, 403);
     },
   );
 

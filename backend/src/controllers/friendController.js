@@ -1,16 +1,16 @@
 import { z } from 'zod';
-import FriendRequest from '../models/FriendRequest.js';
-import Friend from '../models/Friend.js';
-import { getSortedIds } from '../utils/messageHelper.js';
-import { objectIdSchema } from '../validations/conversation.validation.js';
-import { io } from '../socket/index.js';
-import { userRoom } from '../socket/conversationRooms.js';
+import FriendRequest from '#app/models/FriendRequest';
+import Friend from '#app/models/Friend';
+import { getSortedIds } from '#app/utils/messageHelper';
+import { objectIdSchema } from '#app/validations/conversation.validation';
+import { io } from '#app/socket/index';
+import { userRoom } from '#app/socket/conversationRooms';
 import {
   acceptFriendRequestService,
   blockUserService,
   declineFriendRequestService,
   sendFriendRequestService,
-} from '../services/friend.service.js';
+} from '#app/services/friend.service';
 
 const friendRequestSchema = z.object({
   to: objectIdSchema,

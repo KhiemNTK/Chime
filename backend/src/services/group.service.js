@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
-import Conversation from '../models/Conversation.js';
-import User from '../models/User.js';
-import { MAX_GROUP_PARTICIPANTS } from '../validations/conversation.validation.js';
-import { HttpError } from './auth.service.js';
-import { findNonFriendIds } from './friend.service.js';
+import Conversation from '#app/models/Conversation';
+import User from '#app/models/User';
+import { MAX_GROUP_PARTICIPANTS } from '#app/validations/conversation.validation';
+import { HttpError } from '#app/services/auth.service';
+import { findNonFriendIds } from '#app/services/friend.service';
 
 const removeParticipant = (conversation, userId) => {
   conversation.participants = conversation.participants.filter(

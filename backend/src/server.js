@@ -1,26 +1,28 @@
 import 'dotenv/config';
-import express from 'express';
 import { once } from 'node:events';
-import { checkDatabase, closeDatabase, connectDB } from './libs/db.js';
-import { configureLifecycle } from './libs/lifecycle.js';
-import authRoute from './routes/authRoute.js';
-import cookieParser from 'cookie-parser';
-import userRoute from './routes/userRoute.js';
-import friendRoute from './routes/friendRoute.js';
-import messageRoute from './routes/messageRoute.js';
-import conversationRoute from './routes/conversationRoute.js';
-import { protectedRoute } from './middlewares/authMiddleware.js';
-import cors from 'cors';
-import swaggerUi from 'swagger-ui-express';
 import { readFileSync } from 'node:fs';
-import { app, io, server } from './socket/index.js';
-import { globalErrorHandler } from './middlewares/errorHandler.js';
-import Conversation from './models/Conversation.js';
-import Friend from './models/Friend.js';
-import FriendRequest from './models/FriendRequest.js';
-import Message from './models/Message.js';
-import Session from './models/Session.js';
-import { migrateLegacyRefreshTokens } from './services/session.service.js';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import swaggerUi from 'swagger-ui-express';
+
+import { checkDatabase, closeDatabase, connectDB } from '#app/libs/db';
+import { configureLifecycle } from '#app/libs/lifecycle';
+import authRoute from '#app/routes/authRoute';
+import userRoute from '#app/routes/userRoute';
+import friendRoute from '#app/routes/friendRoute';
+import messageRoute from '#app/routes/messageRoute';
+import conversationRoute from '#app/routes/conversationRoute';
+import { protectedRoute } from '#app/middlewares/authMiddleware';
+import { app, io, server } from '#app/socket/index';
+import { globalErrorHandler } from '#app/middlewares/errorHandler';
+import Conversation from '#app/models/Conversation';
+import Friend from '#app/models/Friend';
+import FriendRequest from '#app/models/FriendRequest';
+import Message from '#app/models/Message';
+import Session from '#app/models/Session';
+import AttachmentUpload from '#app/models/AttachmentUpload';
+import { migrateLegacyRefreshTokens } from '#app/services/session.service';
 
 const PORT = Number(process.env.PORT ?? 5001);
 if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) throw new Error('Invalid PORT');
@@ -75,7 +77,9 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => shutdown(
 async function start() {
   await connectDB();
   await Promise.all(
-    [Conversation, Friend, FriendRequest, Message, Session].map((model) => model.createIndexes()),
+    [AttachmentUpload, Conversation, Friend, FriendRequest, Message, Session].map((model) =>
+      model.createIndexes(),
+    ),
   );
   await migrateLegacyRefreshTokens();
   if (lifecycle.stopping) return;
