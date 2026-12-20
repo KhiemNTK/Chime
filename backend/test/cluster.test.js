@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import { io } from 'socket.io-client';
+import Conversation from '#app/models/Conversation';
+import MessageOutbox from '#app/models/MessageOutbox';
+import User from '#app/models/User';
+
+const port = process.env.CHIME_TEST_MONGO_PORT;
+const entry = fileURLToPath(new URL('../src/server.js', import.meta.url));
+
+const waitFor = async (condition, description) => {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await delay(30);
+  }
+  assert.fail(`Timed out waiting for ${description}`);
+};
+
+const startBackend = async (cwd, databaseUrl, secret, children) => {
+  const child = spawn(process.execPath, [entry], {
+    cwd,
+    env: {
+      ...process.env,
+      PORT: '0',
+      TRUST_PROXY_HOPS: '0',
+      MONGODB_CONNECTION_STRING: databaseUrl,
+      ACCESS_TOKEN_SECRET: secret,
+      S3_ATTACHMENTS_BUCKET: '',
+    },
+  });
+  const exited = once(child, 'exit');
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await exited;
+  };
+  children.push(stop);
+  let output = '';
+  child.stdout.on('data', (data) => {
+    output += data;
+  });
+  child.stderr.on('data', (data) => {
+    output += data;
+  });
+  let address;
+  await waitFor(() => {
+    if (child.exitCode !== null) assert.fail(output);
+    const match = output.match(/Server is running on port (\d+)/);
+    if (match) address = `http://127.0.0.1:${match[1]}`;
+    return address;
+  }, 'backend readiness');
+  return { address, stop };
+};
+
+test(
+  'two Socket.IO instances deliver committed messages and recover after an instance stops',
+  {
+    skip: !port,
+    timeout: 45_000,
+  },
+  async (t) => {
+    assert.match(port, /^\d+$/);
+    const database = `chime_cluster_${randomUUID().replaceAll('-', '')}`;
+    const databaseUrl = `mongodb://127.0.0.1:${port}/${database}?serverSelectionTimeoutMS=5000`;
+    const secret = randomUUID();
+    const cwd = await mkdtemp(join(tmpdir(), 'chime-cluster-'));
+    const children = [];
+    const sockets = [];
+    t.after(async () => {
+      for (const socket of sockets) socket.disconnect();
+      await Promise.all(children.map((stop) => stop()));
+      try {
+        if (mongoose.connection.db?.databaseName === database)
+          await mongoose.connection.dropDatabase();
+      } finally {
+        await mongoose.disconnect();
+        await rmdir(cwd);
+      }
+    });
+    await mongoose.connect(databaseUrl);
+    const [sender, receiver, outsider] = await User.create(
+      ['sender', 'receiver', 'outsider'].map((name) => ({
+        username: name,
+        email: `${name}@example.test`,
+        displayName: name,
+        hashedPassword: 'fixture',
+      })),
+    );
+    const conversation = await Conversation.create({
+      type: 'group',
+      group: { name: 'Cluster fixture', createdBy: sender._id },
+      participants: [{ userId: sender._id }, { userId: receiver._id }],
+    });
+    const left = await startBackend(cwd, databaseUrl, secret, children);
+    const right = await startBackend(cwd, databaseUrl, secret, children);
+    const tokenFor = (user) => jwt.sign({ userId: user._id }, secret);
+    const connect = async (backend, user, messages) => {
+      const socket = io(backend.address, {
+        auth: { token: tokenFor(user) },
+        transports: ['websocket'],
+        autoConnect: false,
+        reconnection: false,
+      });
+      sockets.push(socket);
+      socket.on('new-message', ({ message }) => messages.push(message));
+      let ready = false;
+      socket.once('chat-ready', () => {
+        ready = true;
+      });
+      socket.connect();
+      await waitFor(() => ready, 'the user room to be ready');
+      return socket;
+    };
+    const seen = [];
+    const foreign = [];
+    const live = await connect(right, receiver, seen);
+    await connect(right, outsider, foreign);
+
+    const send = async (backend, content, clientMessageId) => {
+      const response = await fetch(`${backend.address}/api/messages/group`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenFor(sender)}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ conversationId: conversation.id, content, clientMessageId }),
+      });
+      const data = await response.json();
+      assert.ok([200, 201].includes(response.status), JSON.stringify(data));
+      return { status: response.status, message: data.message };
+    };
+    const repeated = randomUUID();
+    const first = await send(left, 'cross-instance', repeated);
+    await waitFor(
+      () => seen.some(({ _id }) => _id === first.message._id),
+      'delivery from left to right',
+    );
+    assert.equal((await send(right, 'cross-instance', repeated)).status, 200);
+    const committed = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        send(index % 2 ? right : left, `concurrent ${index}`, randomUUID()),
+      ),
+    );
+    await left.stop();
+    await waitFor(() => seen.length >= 11, 'all committed messages after the left instance stops');
+    await waitFor(
+      async () => !(await MessageOutbox.exists({ conversationId: conversation._id })),
+      'outbox drain',
+    );
+    assert.equal(new Set(seen.map(({ _id }) => _id)).size, seen.length);
+    assert.equal(foreign.length, 0);
+    assert.deepEqual(
+      committed.map(({ message }) => message.sequence).sort((a, b) => a - b),
+      Array.from({ length: 10 }, (_, index) => index + 2),
+    );
+
+    live.disconnect();
+    for (let index = 0; index < 5; index++) await send(right, `offline ${index}`, randomUUID());
+    const replacement = await startBackend(cwd, databaseUrl, secret, children);
+    const reconnected = [];
+    await connect(replacement, receiver, reconnected);
+    const history = await fetch(
+      `${replacement.address}/api/conversations/${conversation.id}/messages`,
+      {
+        headers: { Authorization: `Bearer ${tokenFor(receiver)}` },
+      },
+    );
+    assert.equal(history.status, 200);
+    const { messages } = await history.json();
+    assert.deepEqual(
+      messages.map(({ sequence }) => sequence),
+      Array.from({ length: 16 }, (_, index) => index + 1),
+    );
+    assert.equal(new Set(messages.map(({ _id }) => _id)).size, 16);
+    const after = await send(right, 'after reconnect', randomUUID());
+    await waitFor(
+      () => reconnected.some(({ _id }) => _id === after.message._id),
+      'live delivery to the replacement',
+    );
+    t.diagnostic(
+      '11 live before/after process stop, 5 recovered from history, 1 live after reconnect',
+    );
+  },
+);

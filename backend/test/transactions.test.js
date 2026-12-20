@@ -15,6 +15,7 @@ import AttachmentUpload from '#app/models/AttachmentUpload';
 import Friend from '#app/models/Friend';
 import FriendRequest from '#app/models/FriendRequest';
 import Message from '#app/models/Message';
+import MessageOutbox from '#app/models/MessageOutbox';
 import Session from '#app/models/Session';
 import User from '#app/models/User';
 import { refreshTokenService, signOutService } from '#app/services/auth.service';
@@ -37,6 +38,7 @@ import {
   sendFriendRequestService,
 } from '#app/services/friend.service';
 import { hashRefreshToken, migrateLegacyRefreshTokens } from '#app/services/session.service';
+import { dispatchMessageBatch } from '#app/services/messageOutbox.service';
 import { protectedRoute } from '#app/middlewares/authMiddleware';
 import { globalErrorHandler } from '#app/middlewares/errorHandler';
 import friendRoute from '#app/routes/friendRoute';
@@ -61,9 +63,16 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
   });
   await connectDB();
   await Promise.all(
-    [AttachmentUpload, Conversation, Friend, FriendRequest, Message, Session, User].map((model) =>
-      model.init(),
-    ),
+    [
+      AttachmentUpload,
+      Conversation,
+      Friend,
+      FriendRequest,
+      Message,
+      MessageOutbox,
+      Session,
+      User,
+    ].map((model) => model.init()),
   );
 
   const users = await User.create(
@@ -365,14 +374,12 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
     },
   );
 
-  await t.test('retrying one send saves and broadcasts it once', async (caseTest) => {
+  await t.test('retrying one send creates one message and one outbox record', async () => {
     const group = await Conversation.create({
       type: 'group',
       group: { name: 'Retry fixture', createdBy: first },
       participants: [first, second, third].map((userId) => ({ userId })),
     });
-    const emit = caseTest.mock.fn();
-    caseTest.mock.method(io, 'to', () => ({ emit }));
     const clientMessageId = randomUUID();
     const send = (senderId, content, id = clientMessageId) => {
       let code;
@@ -396,13 +403,13 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
     assert.deepEqual(attempts.map((item) => item.code).sort(), [200, 201]);
     assert.ok(attempts[0].message._id.equals(attempts[1].message._id));
     assert.equal(await Message.countDocuments({ conversationId: group._id }), 1);
-    assert.equal(emit.mock.callCount(), 1);
+    assert.equal(await MessageOutbox.countDocuments({ conversationId: group._id }), 1);
     assert.equal((await Conversation.findById(group._id)).unreadCounts.get(String(third)), 1);
     assert.equal((await send(first, 'One message', clientMessageId.toUpperCase())).code, 200);
     await assert.rejects(send(first, 'Edited message'), { status: 409 });
     assert.equal((await send(second, 'Another sender')).code, 201);
     assert.equal(await Message.countDocuments({ conversationId: group._id }), 2);
-    assert.equal(emit.mock.callCount(), 2);
+    assert.equal(await MessageOutbox.countDocuments({ conversationId: group._id }), 2);
   });
 
   await t.test(
@@ -507,8 +514,9 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       await assert.rejects(getMessagesService(id, 10, undefined, member._id), { status: 403 });
       await assert.rejects(send(member), { status: 404 });
       await send(owner);
-      assert.equal(events.at(-1).event, 'new-message');
-      assert.equal(events.at(-1).rooms.includes(`user:${member._id}`), false);
+      const pending = await MessageOutbox.findOne({ conversationId: id }).lean();
+      assert.ok(pending);
+      assert.ok(!pending.recipients.some((id) => id.equals(member._id)));
 
       await manage(owner, { action: 'transfer-owner', memberId: String(remaining._id) });
       assert.ok(
@@ -749,6 +757,91 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
         { $pull: { participants: { userId: second } } },
       );
       assert.equal((await call(attachment, second)).status, 403);
+    },
+  );
+
+  await t.test(
+    'outbox rollback preserves queued events and history follows sequence across ObjectIds',
+    async () => {
+      const group = await Conversation.create({
+        type: 'group',
+        group: { name: 'Outbox fixture', createdBy: first },
+        participants: [{ userId: first }, { userId: second }],
+      });
+      const [legacy, earlier, later] = await Message.create(
+        [
+          { _id: new mongoose.Types.ObjectId('ffffffffffffffffffffffff'), content: 'legacy' },
+          {
+            _id: new mongoose.Types.ObjectId('f00000000000000000000001'),
+            sequence: 1,
+            content: 'ordered marker first',
+          },
+          {
+            _id: new mongoose.Types.ObjectId('100000000000000000000001'),
+            sequence: 2,
+            content: 'ordered marker second',
+          },
+        ].map((message) => ({ ...message, conversationId: group._id, senderId: first })),
+      );
+      await MessageOutbox.create({
+        _id: later._id,
+        conversationId: group._id,
+        recipients: [first, second],
+      });
+
+      const bus = mongoose.connection.db.collection('test_outbox_socket_events');
+      await bus.createIndex({ createdAt: 1 });
+      await assert.rejects(
+        dispatchMessageBatch({
+          async insertMany(documents, options) {
+            await bus.insertMany(documents, options);
+            throw new Error('worker crashed before commit');
+          },
+        }),
+        /worker crashed/,
+      );
+      assert.equal(await bus.countDocuments(), 0);
+      assert.ok(await MessageOutbox.exists({ _id: later._id }));
+      await Conversation.updateOne(
+        { _id: group._id },
+        { $pull: { participants: { userId: second } } },
+      );
+      await Promise.all([dispatchMessageBatch(bus), dispatchMessageBatch(bus)]);
+      const published = await bus
+        .find({ 'data.packet.data.message._id': String(later._id) })
+        .toArray();
+      assert.equal(published.length, 1);
+      assert.deepEqual(published[0].data.opts.rooms, [`user:${first}`]);
+      assert.equal(await MessageOutbox.exists({ _id: later._id }), null);
+
+      const head = await getMessagesService(group._id, 1, undefined, first);
+      assert.deepEqual(
+        head.messages.map(({ _id }) => _id),
+        [later._id],
+      );
+      const tail = await getMessagesService(group._id, 3, head.nextCursor, first);
+      assert.deepEqual(
+        tail.messages.map(({ _id }) => _id),
+        [legacy._id, earlier._id],
+      );
+      const context = await getMessageContextService(group._id, earlier._id, first);
+      assert.deepEqual(
+        context.messages.map(({ _id }) => _id),
+        [legacy._id, earlier._id, later._id],
+      );
+      const search = await searchMessagesService(group._id, first, { q: 'ordered marker' });
+      assert.deepEqual(
+        search.messages.map(({ _id }) => _id),
+        [later._id, earlier._id],
+      );
+      const olderMatch = await searchMessagesService(group._id, first, {
+        q: 'ordered marker',
+        cursor: later._id,
+      });
+      assert.deepEqual(
+        olderMatch.messages.map(({ _id }) => _id),
+        [earlier._id],
+      );
     },
   );
 

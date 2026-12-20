@@ -1,6 +1,6 @@
 import Message from '#app/models/Message';
 import Conversation from '#app/models/Conversation';
-import { emitToConversationParticipants } from '#app/socket/conversationRooms';
+import MessageOutbox from '#app/models/MessageOutbox';
 
 export const normalizeUnreadCounts = (counts) =>
   counts instanceof Map ? Object.fromEntries(counts) : (counts ?? {});
@@ -33,7 +33,7 @@ export const updateConversationAfterCreateMessage = (message, senderId, particip
       },
       seenBy: [senderId],
     },
-    $inc: {},
+    $inc: { messageSequence: 1 },
   };
 
   if (participantIds && Array.isArray(participantIds)) {
@@ -43,10 +43,6 @@ export const updateConversationAfterCreateMessage = (message, senderId, particip
         update.$inc[`unreadCounts.${memberId}`] = 1;
       }
     });
-  }
-
-  if (Object.keys(update.$inc).length === 0) {
-    delete update.$inc;
   }
 
   return update;
@@ -64,19 +60,14 @@ export const processMessageCreation = async (
   clientMessageId,
   attachment,
 ) => {
-  const [message] = await Message.create(
-    [
-      {
-        conversationId: conversation._id,
-        senderId,
-        content,
-        clientMessageId,
-        attachment,
-      },
-    ],
-    { session },
-  );
-
+  const message = new Message({
+    conversationId: conversation._id,
+    senderId,
+    content,
+    clientMessageId,
+    attachment,
+    createdAt: new Date(Math.max(Date.now(), conversation.lastMessageAt?.getTime() ?? 0)),
+  });
   const participantIds = conversation.participants.map((p) => p.userId);
   const updateData = updateConversationAfterCreateMessage(message, senderId, participantIds);
 
@@ -86,22 +77,28 @@ export const processMessageCreation = async (
     { new: true, session },
   );
 
-  return { message, updatedConversation };
+  message.sequence = updatedConversation.messageSequence;
+  await message.save({ session });
+  await new MessageOutbox({
+    _id: message._id,
+    conversationId: conversation._id,
+    recipients: participantIds,
+  }).save({ session });
+  return { message, created: true };
 };
-export const emitNewMessage = (io, conversation, message) => {
-  emitToConversationParticipants(io, conversation, 'new-message', {
-    message: {
-      ...message.toJSON(),
-      _id: message._id.toString(),
-      conversationId: message.conversationId.toString(),
-      senderId: message.senderId.toString(),
-    },
-    conversation: {
-      _id: conversation._id.toString(),
-      lastMessage: formatLastMessage(conversation.lastMessage),
-      lastMessageAt: conversation.lastMessageAt,
-      seenBy: conversation.seenBy.map(String),
-    },
-    unreadCounts: normalizeUnreadCounts(conversation.unreadCounts),
-  });
-};
+export const buildNewMessageEvent = (conversation, message) => ({
+  message: {
+    ...message,
+    _id: message._id.toString(),
+    conversationId: message.conversationId.toString(),
+    senderId: message.senderId.toString(),
+  },
+  conversation: {
+    _id: conversation._id.toString(),
+    lastMessage: formatLastMessage(conversation.lastMessage),
+    lastMessageAt: conversation.lastMessageAt,
+    messageSequence: conversation.messageSequence,
+    seenBy: conversation.seenBy.map(String),
+  },
+  unreadCounts: normalizeUnreadCounts(conversation.unreadCounts),
+});

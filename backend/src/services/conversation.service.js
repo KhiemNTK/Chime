@@ -54,7 +54,7 @@ export const createConversationService = async (userId, data) => {
 };
 
 const sidebarFields =
-  'type group participants lastMessage lastMessageAt seenBy createdAt updatedAt +directPairKey';
+  'type group participants lastMessage lastMessageAt messageSequence seenBy createdAt updatedAt +directPairKey';
 const sidebarParticipants = {
   path: 'participants.userId',
   select: 'displayName avatarUrl',
@@ -178,7 +178,23 @@ const formatMessage = ({ senderId: user, ...message }) => {
 };
 
 const findMessages = (query, order, limit) =>
-  Message.find(query).sort({ _id: order }).limit(limit).lean();
+  Message.find(query).sort({ sequence: order, _id: order }).limit(limit).lean();
+
+const messagesBefore = ({ _id, sequence }) =>
+  sequence == null
+    ? { sequence: null, _id: { $lt: _id } }
+    : { $or: [{ sequence: { $lt: sequence } }, { sequence: null }] };
+
+const messagesAfter = ({ _id, sequence }) =>
+  sequence == null
+    ? { $or: [{ sequence: { $gt: 0 } }, { sequence: null, _id: { $gt: _id } }] }
+    : { sequence: { $gt: sequence } };
+
+const getMessageAnchor = async (conversationId, messageId, fields) => {
+  const anchor = await Message.findOne({ conversationId, _id: messageId }).select(fields).lean();
+  if (!anchor) throw new HttpError(404, 'Message not found in this conversation');
+  return anchor;
+};
 
 const formatMessages = async (messages) => {
   await Message.populate(messages, messageSender);
@@ -191,7 +207,10 @@ export const getMessagesService = async (conversationId, limit, cursor, userId) 
   const query = { conversationId };
 
   if (cursor) {
-    query._id = { $lt: cursor };
+    Object.assign(
+      query,
+      messagesBefore(await getMessageAnchor(conversationId, cursor, 'sequence')),
+    );
   }
 
   const messages = await findMessages(query, -1, limit + 1);
@@ -219,7 +238,7 @@ export const searchMessagesService = async (conversationId, userId, { q, cursor 
   const query = {
     conversationId,
     $text: { $search: `"${words}"` },
-    ...(cursor && { _id: { $lt: cursor } }),
+    ...(cursor && messagesBefore(await getMessageAnchor(conversationId, cursor, 'sequence'))),
   };
   const messages = await findMessages(query, -1, searchPageSize + 1)
     .maxTimeMS(3000)
@@ -238,17 +257,14 @@ export const searchMessagesService = async (conversationId, userId, { q, cursor 
 
 export const getMessageContextService = async (conversationId, messageId, userId) => {
   await requireConversationMember(conversationId, userId);
-  const [anchorAndOlder, newer] = await Promise.all([
-    findMessages({ conversationId, _id: { $lte: messageId } }, -1, contextRadius + 1),
-    findMessages({ conversationId, _id: { $gt: messageId } }, 1, contextRadius),
+  const anchor = await getMessageAnchor(conversationId, messageId);
+  const [older, newer] = await Promise.all([
+    findMessages({ conversationId, ...messagesBefore(anchor) }, -1, contextRadius),
+    findMessages({ conversationId, ...messagesAfter(anchor) }, 1, contextRadius),
   ]);
-  const anchor = anchorAndOlder[0];
-  if (!anchor?._id.equals(messageId)) {
-    throw new HttpError(404, 'Message not found in this conversation');
-  }
   return {
     anchorId: anchor._id,
-    messages: await formatMessages([...anchorAndOlder.reverse(), ...newer]),
+    messages: await formatMessages([...older.reverse(), anchor, ...newer]),
   };
 };
 

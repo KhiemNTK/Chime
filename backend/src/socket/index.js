@@ -13,6 +13,32 @@ const io = new Server(server, {
 io.use(socketAuthMiddleware);
 
 const onlineUsers = new Map();
+let sharedOnline = new Set();
+let presenceRequest;
+
+io.on('chime:presence', (acknowledge) => acknowledge([...onlineUsers.keys()]));
+
+const syncPresence = () => {
+  if (presenceRequest || !onlineUsers.size) return;
+  presenceRequest = io
+    .serverSideEmitWithAck('chime:presence')
+    .then((responses) => {
+      const latest = new Set([...onlineUsers.keys(), ...responses.flat()]);
+      sharedOnline = latest;
+      io.local.emit('online-users', [...latest]);
+    })
+    .catch(() => {
+      // Retain the last known snapshot during a peer outage and retry on the next interval.
+    })
+    .finally(() => {
+      presenceRequest = undefined;
+    });
+};
+
+export const startPresenceSync = () => {
+  const interval = setInterval(syncPresence, 15_000);
+  return () => clearInterval(interval);
+};
 
 io.on('connection', async (socket) => {
   const userId = socket.user._id.toString();
@@ -28,12 +54,14 @@ io.on('connection', async (socket) => {
       onlineUsers.set(userId, remaining);
     } else {
       onlineUsers.delete(userId);
-      io.emit('presence-changed', { userId, online: false });
+      syncPresence();
     }
   });
 
-  socket.emit('online-users', Array.from(onlineUsers.keys()));
+  socket.emit('online-users', [...new Set([...sharedOnline, ...onlineUsers.keys()])]);
   if (connections === 0) socket.broadcast.emit('presence-changed', { userId, online: true });
+  socket.emit('chat-ready');
+  syncPresence();
 });
 
 export { io, app, server };

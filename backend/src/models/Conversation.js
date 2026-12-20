@@ -81,6 +81,7 @@ const conversationSchema = new Schema(
       type: Date,
       default: null,
     },
+    messageSequence: { type: Number },
     seenBy: [userRef],
     lastMessage: {
       type: lastMessageSchema,

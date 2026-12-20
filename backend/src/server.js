@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import swaggerUi from 'swagger-ui-express';
+import mongoose from 'mongoose';
 
 import { checkDatabase, closeDatabase, connectDB } from '#app/libs/db';
 import { configureLifecycle } from '#app/libs/lifecycle';
@@ -14,7 +15,8 @@ import friendRoute from '#app/routes/friendRoute';
 import messageRoute from '#app/routes/messageRoute';
 import conversationRoute from '#app/routes/conversationRoute';
 import { protectedRoute } from '#app/middlewares/authMiddleware';
-import { app, io, server } from '#app/socket/index';
+import { app, io, server, startPresenceSync } from '#app/socket/index';
+import { configureMongoTransport } from '#app/socket/mongoTransport';
 import { globalErrorHandler } from '#app/middlewares/errorHandler';
 import Conversation from '#app/models/Conversation';
 import Friend from '#app/models/Friend';
@@ -22,6 +24,8 @@ import FriendRequest from '#app/models/FriendRequest';
 import Message from '#app/models/Message';
 import Session from '#app/models/Session';
 import AttachmentUpload from '#app/models/AttachmentUpload';
+import MessageOutbox from '#app/models/MessageOutbox';
+import { startMessageDispatcher } from '#app/services/messageOutbox.service';
 import { migrateLegacyRefreshTokens } from '#app/services/session.service';
 
 const PORT = Number(process.env.PORT ?? 5001);
@@ -31,7 +35,18 @@ if (!Number.isSafeInteger(proxyHops) || proxyHops < 0) {
   throw new Error('TRUST_PROXY_HOPS must be a non-negative integer');
 }
 if (proxyHops > 0) app.set('trust proxy', proxyHops);
-const lifecycle = configureLifecycle({ app, io, checkDatabase, closeDatabase });
+let stopDispatcher;
+let stopPresence;
+const lifecycle = configureLifecycle({
+  app,
+  io,
+  checkDatabase,
+  closeDatabase: async () => {
+    stopPresence?.();
+    await stopDispatcher?.();
+    await closeDatabase();
+  },
+});
 
 //middlewares
 app.use(express.json());
@@ -77,12 +92,15 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => shutdown(
 async function start() {
   await connectDB();
   await Promise.all(
-    [AttachmentUpload, Conversation, Friend, FriendRequest, Message, Session].map((model) =>
-      model.createIndexes(),
+    [AttachmentUpload, Conversation, Friend, FriendRequest, Message, MessageOutbox, Session].map(
+      (model) => model.createIndexes(),
     ),
   );
   await migrateLegacyRefreshTokens();
+  const socketEvents = await configureMongoTransport(io, mongoose.connection.db);
   if (lifecycle.stopping) return;
+  stopDispatcher = startMessageDispatcher(socketEvents);
+  stopPresence = startPresenceSync();
 
   server.listen(PORT);
   await once(server, 'listening');

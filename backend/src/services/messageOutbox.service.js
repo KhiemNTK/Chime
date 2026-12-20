@@ -1,0 +1,85 @@
+import mongoose from 'mongoose';
+import Conversation from '#app/models/Conversation';
+import Message from '#app/models/Message';
+import MessageOutbox from '#app/models/MessageOutbox';
+import { userRoom } from '#app/socket/conversationRooms';
+import { createSocketEventBatch } from '#app/socket/mongoTransport';
+import { buildNewMessageEvent } from '#app/utils/messageHelper';
+
+const batchSize = 32;
+
+export const dispatchMessageBatch = async (collection) => {
+  const pending = await MessageOutbox.find().select('_id').sort('_id').limit(batchSize).lean();
+  if (!pending.length) return 0;
+  const filter = { _id: { $in: pending.map(({ _id }) => _id) } };
+
+  return mongoose.connection.transaction(
+    async (session) => {
+      const batch = await MessageOutbox.find(filter).sort('_id').session(session).lean();
+      if (!batch.length) return 0;
+
+      // A competing dispatcher conflicts here. The delete and adapter inserts commit together.
+      await MessageOutbox.deleteMany(filter, { session });
+      const conversations = await Conversation.find({
+        _id: { $in: batch.map(({ conversationId }) => conversationId) },
+      })
+        .select('participants lastMessage lastMessageAt messageSequence seenBy unreadCounts')
+        .session(session)
+        .lean();
+      const messages = await Message.find(filter).session(session).lean();
+      const byConversation = new Map(
+        conversations.map((conversation) => [String(conversation._id), conversation]),
+      );
+      const byMessage = new Map(messages.map((message) => [String(message._id), message]));
+      const { documents, emitter } = createSocketEventBatch();
+
+      for (const event of batch) {
+        const conversation = byConversation.get(String(event.conversationId));
+        const message = byMessage.get(String(event._id));
+        if (!conversation || !message) continue;
+        const recipients = new Set(event.recipients.map(String));
+        const rooms = conversation.participants
+          .map(({ userId }) => String(userId))
+          .filter((userId) => recipients.has(userId))
+          .map(userRoom);
+        if (rooms.length)
+          emitter.to(rooms).emit('new-message', buildNewMessageEvent(conversation, message));
+      }
+
+      if (documents.length) await collection.insertMany(documents, { session });
+      return batch.length;
+    },
+    { maxCommitTimeMS: 3000, writeConcern: { w: 'majority' } },
+  );
+};
+
+export const startMessageDispatcher = (collection) => {
+  let stopped = false;
+  let timer;
+  let task;
+  let failures = 0;
+  const run = async () => {
+    let wait = 250;
+    try {
+      const processed = await dispatchMessageBatch(collection);
+      failures = 0;
+      if (processed === batchSize) wait = 0;
+    } catch (error) {
+      failures++;
+      wait = Math.min(1000 * 2 ** Math.min(failures - 1, 5), 30_000);
+      if (!stopped) console.error('Message dispatch failed:', error.message);
+    } finally {
+      if (!stopped)
+        timer = setTimeout(() => {
+          task = run();
+        }, wait);
+    }
+  };
+
+  task = run();
+  return async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await task;
+  };
+};

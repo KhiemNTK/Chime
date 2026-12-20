@@ -25,6 +25,7 @@ const messageSchema = new Schema(
       index: true,
     },
     clientMessageId: { type: String },
+    sequence: { type: Number },
     content: {
       type: String,
       required() {
@@ -43,7 +44,7 @@ const messageSchema = new Schema(
 );
 
 // Compound index for efficient message pagination within a conversation
-messageSchema.index({ conversationId: 1, _id: -1 });
+messageSchema.index({ conversationId: 1, sequence: -1, _id: -1 });
 messageSchema.index(
   { conversationId: 1, content: 'text' },
   { name: 'conversation_message_search', default_language: 'none' },

@@ -11,8 +11,7 @@ import {
 import { objectIdSchema } from '#app/validations/conversation.validation';
 import { clientMessageIdSchema } from '#app/validations/attachment.validation';
 import { consumeAttachment, prepareAttachment } from '#app/services/attachment.service';
-import { emitNewMessage, processMessageCreation } from '#app/utils/messageHelper';
-import { io } from '#app/socket/index';
+import { processMessageCreation } from '#app/utils/messageHelper';
 
 const messageFields = {
   content: z.string().trim().max(2000, 'Message is too long').default(''),
@@ -62,47 +61,47 @@ const sendMessage = async (
     (await prepareAttachment(conversationId, senderId, attachmentId, clientMessageId));
   const save = () =>
     retryDirectPairConflict(() =>
-      mongoose.connection.transaction(async (session) => {
-        const conversation = await resolveConversation(session);
-        if (clientMessageId) {
-          const existing = await Message.findOne({
-            conversationId: conversation._id,
-            senderId,
-            clientMessageId,
-          }).session(session);
-          if (existing) {
-            if (
-              existing.content !== content ||
-              existing.attachment?._id.toString() !== attachmentId
-            ) {
-              throw new HttpError(
-                409,
-                'This message ID has already been used for different content',
-              );
+      mongoose.connection.transaction(
+        async (session) => {
+          const conversation = await resolveConversation(session);
+          if (clientMessageId) {
+            const existing = await Message.findOne({
+              conversationId: conversation._id,
+              senderId,
+              clientMessageId,
+            }).session(session);
+            if (existing) {
+              if (
+                existing.content !== content ||
+                existing.attachment?._id.toString() !== attachmentId
+              ) {
+                throw new HttpError(
+                  409,
+                  'This message ID has already been used for different content',
+                );
+              }
+              return { message: existing, created: false };
             }
-            return { message: existing, updatedConversation: null };
           }
-        }
-        const attachment = attachmentId ? await consumeAttachment(upload, session) : undefined;
-        return processMessageCreation(
-          conversation,
-          senderId,
-          content,
-          session,
-          clientMessageId,
-          attachment,
-        );
-      }),
+          const attachment = attachmentId ? await consumeAttachment(upload, session) : undefined;
+          return processMessageCreation(
+            conversation,
+            senderId,
+            content,
+            session,
+            clientMessageId,
+            attachment,
+          );
+        },
+        { writeConcern: { w: 'majority' } },
+      ),
     );
 
-  const { message, updatedConversation } = await save().catch((error) => {
+  const { message, created } = await save().catch((error) => {
     if (error.code !== 11000 || !error.keyPattern?.clientMessageId) throw error;
     return save();
   });
-  if (!updatedConversation) return res.status(200).json({ message });
-
-  emitNewMessage(io, updatedConversation, message);
-  return res.status(201).json({ message });
+  return res.status(created ? 201 : 200).json({ message });
 };
 
 export const sendDirectMessage = async (req, res) => {
