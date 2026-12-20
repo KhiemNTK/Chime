@@ -19,6 +19,7 @@ const saveMutation = async (conversation, current, content, session) => {
       current.content,
       current.attachment?._id,
       current.replyToId,
+      current.sharedPostId,
     );
   }
   current.revision = (current.revision ?? 0) + 1;
@@ -29,6 +30,7 @@ const saveMutation = async (conversation, current, content, session) => {
     current.attachment = undefined;
     current.imgUrl = undefined;
     current.replyToId = undefined;
+    current.sharedPostId = undefined;
   } else {
     current.content = content;
     current.editedAt = new Date();

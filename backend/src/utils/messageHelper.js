@@ -7,16 +7,25 @@ export const normalizeUnreadCounts = (counts) =>
   counts instanceof Map ? Object.fromEntries(counts) : (counts ?? {});
 
 export const messagePreview = (message) =>
-  message.deletedAt ? 'Message deleted' : message.content || message.attachment?.name || '';
+  message.deletedAt
+    ? 'Message deleted'
+    : message.content || message.attachment?.name || (message.sharedPostId ? 'Shared a post' : '');
 
 export const publicMessage = (message) => {
   const { sendFingerprint, deletedAttachmentId, ...data } = message.toObject();
   return data;
 };
 
-export const messageSendFingerprint = (content, attachmentId, replyToId) =>
+export const messageSendFingerprint = (content, attachmentId, replyToId, sharedPostId) =>
   createHash('sha256')
-    .update(JSON.stringify([content ?? '', String(attachmentId ?? ''), String(replyToId ?? '')]))
+    .update(
+      JSON.stringify([
+        content ?? '',
+        String(attachmentId ?? ''),
+        String(replyToId ?? ''),
+        ...(sharedPostId ? [String(sharedPostId)] : []),
+      ]),
+    )
     .digest('hex');
 
 export const withReplyPreviews = async (messages, session) => {
@@ -25,7 +34,7 @@ export const withReplyPreviews = async (messages, session) => {
     .flatMap(({ replyToId }) => (replyToId ? [replyToId] : []));
   if (!ids.length) return messages;
   const originals = await Message.find({ _id: { $in: ids } })
-    .select('conversationId senderId content attachment.name deletedAt revision')
+    .select('conversationId senderId content attachment.name deletedAt revision sharedPostId')
     .session(session ?? null)
     .lean();
   const byId = new Map(originals.map((message) => [String(message._id), message]));
@@ -101,6 +110,7 @@ export const processMessageCreation = async (
   clientMessageId,
   attachment,
   replyToId,
+  sharedPostId,
 ) => {
   const message = new Message({
     conversationId: conversation._id,
@@ -109,6 +119,7 @@ export const processMessageCreation = async (
     clientMessageId,
     attachment,
     replyToId,
+    sharedPostId,
     createdAt: new Date(Math.max(Date.now(), conversation.lastMessageAt?.getTime() ?? 0)),
   });
   const participantIds = conversation.participants.map((p) => p.userId);

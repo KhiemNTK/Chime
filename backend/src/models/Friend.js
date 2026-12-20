@@ -44,6 +44,8 @@ friendSchema.pre('save', function (next) {
 });
 
 friendSchema.index({ userA: 1, userB: 1 }, { unique: true });
+friendSchema.index({ userA: 1, status: 1 });
+friendSchema.index({ userB: 1, status: 1 });
 
 const Friend = mongoose.model('Friend', friendSchema);
 export default Friend;

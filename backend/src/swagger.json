@@ -11,6 +11,58 @@
     }
   ],
   "paths": {
+    "/posts": {
+      "get": {
+        "summary": "List the viewer's posts and posts by accepted friends",
+        "tags": ["Feed"],
+        "parameters": [{ "name": "cursor", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Up to 20 posts and nextCursor or null" } }
+      },
+      "post": {
+        "summary": "Publish a friends-only text post",
+        "tags": ["Feed"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["content", "clientRequestId"], "properties": {
+            "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+            "clientRequestId": { "type": "string", "format": "uuid" }
+          }
+        } } } },
+        "responses": { "201": { "description": "Post published" }, "200": { "description": "Existing submission" } }
+      }
+    },
+    "/posts/{postId}": {
+      "parameters": [{ "name": "postId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "summary": "Read a post with a current friendship check",
+        "tags": ["Feed"],
+        "responses": { "200": { "description": "Visible post" }, "404": { "description": "Post unavailable" } }
+      },
+      "delete": {
+        "summary": "Remove a post as its author",
+        "tags": ["Feed"],
+        "responses": { "204": { "description": "Post removed" }, "404": { "description": "Post unavailable" } }
+      }
+    },
+    "/posts/{postId}/comments": {
+      "parameters": [{ "name": "postId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "summary": "List visible comments on an accessible post",
+        "tags": ["Feed"],
+        "parameters": [{ "name": "cursor", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Up to 20 comments and nextCursor or null" }, "404": { "description": "Post unavailable" } }
+      },
+      "post": {
+        "summary": "Comment on an accessible post",
+        "tags": ["Feed"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["content", "clientRequestId"], "properties": {
+            "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+            "clientRequestId": { "type": "string", "format": "uuid" }
+          }
+        } } } },
+        "responses": { "201": { "description": "Comment published" }, "200": { "description": "Existing submission" }, "404": { "description": "Post unavailable" } }
+      }
+    },
     "/conversations/{conversationId}/messages/{messageId}/reports": {
       "post": {
         "summary": "Report another user's message in a conversation",
@@ -416,6 +468,7 @@
                   },
                   "attachmentId": { "type": "string", "description": "Completed upload for this conversation and clientMessageId" },
                   "replyToId": { "type": "string", "description": "Original message ID in this conversation" },
+                  "sharedPostId": { "type": "string", "description": "Visible post ID to share as a link" },
                   "content": {
                     "type": "string"
                   }
@@ -727,6 +780,7 @@
                   },
                   "attachmentId": { "type": "string", "description": "Completed upload for this conversation and clientMessageId" },
                   "replyToId": { "type": "string", "description": "Original message ID in this conversation" },
+                  "sharedPostId": { "type": "string", "description": "Visible post ID to share as a link" },
                   "content": {
                     "type": "string"
                   }

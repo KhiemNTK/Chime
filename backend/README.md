@@ -33,6 +33,12 @@ Set `AWS_REGION` and `S3_ATTACHMENTS_BUCKET` on the backend. The AWS SDK uses it
 - A conversation member can report another member's message once. The case stores the reason, optional details, and the reported text and revision. Attachment presence is recorded without storing its URL or storage key. Only moderators can read the case and its evidence. Report evidence and decisions remain available after message deletion for review.
 - A moderator can dismiss a case or remove its message. The decision records the moderator, time, action, and note. A removal writes the normal deletion marker and realtime event in the same transaction as the decision. Use the S3 cleanup task for attachments scheduled for removal.
 
+## Friends feed
+
+- The feed uses cursor pagination and includes text posts by the signed-in account and its accepted friends. The post and comment endpoints recheck current friendship. Viewers do not see comments from accounts they have blocked or that have blocked them.
+- Sharing sends a post ID through the existing chat outbox. A chat bubble shows a generic link. Opening it uses the same authorization as opening any post. Unfriending, blocking, or deleting the post can make an existing link unavailable.
+- Authors can delete their own posts. Deletion clears the post text and hides its comments. The remaining record preserves request deduplication and leaves existing chat references intact.
+
 ## Browser notifications
 
 - To enable Web Push, run `npm exec -- web-push generate-vapid-keys` from `backend`. Set `WEB_PUSH_SUBJECT` to a `mailto:` contact and set `WEB_PUSH_PUBLIC_KEY` and `WEB_PUSH_PRIVATE_KEY` on every backend instance. Keep the private key server-side and keep the key pair stable across deployments. Leaving these options unset disables push. [Web Push library](https://github.com/web-push-libs/web-push)

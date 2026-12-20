@@ -28,6 +28,7 @@ const messageSchema = new Schema(
     sendFingerprint: { type: String, select: false },
     sequence: { type: Number },
     replyToId: { type: ObjectId },
+    sharedPostId: { type: ObjectId },
     revision: { type: Number },
     editedAt: { type: Date },
     deletedAt: { type: Date },
@@ -35,7 +36,7 @@ const messageSchema = new Schema(
     content: {
       type: String,
       required() {
-        return !this.attachment && !this.deletedAt;
+        return !this.attachment && !this.sharedPostId && !this.deletedAt;
       },
       trim: true,
     },

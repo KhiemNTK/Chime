@@ -16,6 +16,7 @@ import messageRoute from '#app/routes/messageRoute';
 import conversationRoute from '#app/routes/conversationRoute';
 import notificationRoute from '#app/routes/notificationRoute';
 import moderationRoute from '#app/routes/moderationRoute';
+import feedRoute from '#app/routes/feedRoute';
 import { protectedRoute } from '#app/middlewares/authMiddleware';
 import { app, io, server, startPresenceSync } from '#app/socket/index';
 import { configureMongoTransport } from '#app/socket/mongoTransport';
@@ -28,6 +29,8 @@ import Session from '#app/models/Session';
 import AttachmentUpload from '#app/models/AttachmentUpload';
 import MessageOutbox from '#app/models/MessageOutbox';
 import MessageReport from '#app/models/MessageReport';
+import Post from '#app/models/Post';
+import PostComment from '#app/models/PostComment';
 import PushSubscription from '#app/models/PushSubscription';
 import PushDelivery from '#app/models/PushDelivery';
 import { startMessageDispatcher } from '#app/services/messageOutbox.service';
@@ -84,6 +87,7 @@ app.use('/api/messages', messageRoute);
 app.use('/api/conversations', conversationRoute);
 app.use('/api/notifications', notificationRoute);
 app.use('/api/moderation', moderationRoute);
+app.use('/api/posts', feedRoute);
 
 //Middleware Error Handler
 app.use(globalErrorHandler);
@@ -110,6 +114,8 @@ async function start() {
       Message,
       MessageOutbox,
       MessageReport,
+      Post,
+      PostComment,
       PushSubscription,
       PushDelivery,
       Session,

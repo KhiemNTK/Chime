@@ -18,16 +18,20 @@ import {
   withReplyPreviews,
 } from '#app/utils/messageHelper';
 import { mutateMessage } from '#app/services/messageMutation.service';
+import { requireVisiblePost } from '#app/services/feed.service';
 
 const messageFields = {
   content: z.string().trim().max(2000, 'Message is too long').default(''),
   clientMessageId: clientMessageIdSchema.optional(),
   attachmentId: objectIdSchema.optional(),
   replyToId: objectIdSchema.optional(),
+  sharedPostId: objectIdSchema.optional(),
 };
-const hasContent = ({ content, attachmentId }) => !!(content || attachmentId);
+const hasContent = ({ content, attachmentId, sharedPostId }) =>
+  !!(content || attachmentId || sharedPostId);
 const canAttach = ({ attachmentId, conversationId, clientMessageId }) =>
   !attachmentId || !!(conversationId && clientMessageId);
+const canShare = ({ sharedPostId, clientMessageId }) => !sharedPostId || !!clientMessageId;
 const directMessageSchema = z
   .object({
     ...messageFields,
@@ -37,7 +41,8 @@ const directMessageSchema = z
   .refine(({ conversationId, recipientId }) => conversationId || recipientId, {
     message: 'Recipient ID or Conversation ID is required',
   })
-  .refine(hasContent, 'Enter a message or attach a file')
+  .refine(hasContent, 'Enter a message, attach a file, or share a post')
+  .refine(canShare, 'Shared posts require a client message ID')
   .refine(
     ({ replyToId, conversationId }) => !replyToId || !!conversationId,
     'Replies require a conversation ID',
@@ -45,7 +50,8 @@ const directMessageSchema = z
   .refine(canAttach, 'Attachments require a conversation ID and client message ID');
 const groupMessageSchema = z
   .object({ ...messageFields, conversationId: objectIdSchema })
-  .refine(hasContent, 'Enter a message or attach a file')
+  .refine(hasContent, 'Enter a message, attach a file, or share a post')
+  .refine(canShare, 'Shared posts require a client message ID')
   .refine(canAttach, 'Attachments require a client message ID');
 
 const findConversationForSender = async (conversationId, type, senderId, session) => {
@@ -64,7 +70,7 @@ const findConversationForSender = async (conversationId, type, senderId, session
 const sendMessage = async (
   res,
   senderId,
-  { content, clientMessageId, attachmentId, conversationId, replyToId },
+  { content, clientMessageId, attachmentId, conversationId, replyToId, sharedPostId },
   resolveConversation,
 ) => {
   const upload =
@@ -90,8 +96,12 @@ const sendMessage = async (
                   existing.content,
                   existing.attachment?._id,
                   existing.replyToId,
+                  existing.sharedPostId,
                 );
-              if (savedFingerprint !== messageSendFingerprint(content, attachmentId, replyToId)) {
+              if (
+                savedFingerprint !==
+                messageSendFingerprint(content, attachmentId, replyToId, sharedPostId)
+              ) {
                 throw new HttpError(
                   409,
                   'This message ID has already been used for different content',
@@ -110,6 +120,7 @@ const sendMessage = async (
           ) {
             throw new HttpError(404, 'The original message is unavailable');
           }
+          if (sharedPostId) await requireVisiblePost(sharedPostId, senderId, session);
           const attachment = attachmentId ? await consumeAttachment(upload, session) : undefined;
           return processMessageCreation(
             conversation,
@@ -119,6 +130,7 @@ const sendMessage = async (
             clientMessageId,
             attachment,
             replyToId,
+            sharedPostId,
           );
         },
         { writeConcern: { w: 'majority' } },
