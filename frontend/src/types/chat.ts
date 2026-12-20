@@ -47,6 +47,7 @@ export interface Conversation {
   group: Group;
   participants: Participant[];
   lastMessageAt: string | null;
+  messageSequence?: number;
   seenBy: (SeenUser | string)[];
   lastMessage: LastMessage | null;
   unreadCounts: Record<string, number>; // key = userId, value = unread count
@@ -77,6 +78,7 @@ export interface Message {
   _id: string;
   conversationId: string;
   senderId: string;
+  sequence?: number;
   sender?: { _id: string; displayName: string | null; avatarUrl?: string | null };
   clientMessageId?: string;
   content: string | null;

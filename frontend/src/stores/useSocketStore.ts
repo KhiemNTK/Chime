@@ -3,6 +3,7 @@ import { io, type Socket } from "socket.io-client";
 import { useAuthStore } from "./useAuthStore";
 import type { SocketState } from "@/types/store";
 import { useChatStore } from "./useChatStore";
+import { getMessageSyncAnchor } from "@/lib/chat.utils";
 import type { Conversation, GroupChange, Message, ReadReceipt } from "@/types/chat";
 
 const baseURL = import.meta.env.VITE_SOCKET_URL;
@@ -11,7 +12,7 @@ const getReconnectAnchor = () => {
   const { activeConversationId, messages } = useChatStore.getState();
   return {
     conversationId: activeConversationId,
-    lastMessageId: activeConversationId ? messages[activeConversationId]?.items.at(-1)?._id : undefined,
+    lastMessageId: activeConversationId ? getMessageSyncAnchor(messages[activeConversationId]) : undefined,
   };
 };
 
@@ -19,20 +20,20 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
   onlineUsers: new Set(),
   connectSocket: () => {
-    const accessToken = useAuthStore.getState().accessToken;
     const existingSocket = get().socket;
 
     if (existingSocket) return; // prevent multiple sockets
 
     let reconnectAnchor = getReconnectAnchor();
     const socket: Socket = io(baseURL, {
-      auth: { token: accessToken },
+      auth: (callback) => callback({ token: useAuthStore.getState().accessToken }),
       transports: ["websocket"],
+      autoConnect: false,
     });
 
     set({ socket });
 
-    socket.on("connect", () => {
+    socket.on("chat-ready", () => {
       void useChatStore.getState().syncAfterConnect(reconnectAnchor);
     });
 
@@ -43,7 +44,10 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     // online users
     socket.on("online-users", (userIds: string[]) => {
-      set({ onlineUsers: new Set(userIds) });
+      const online = get().onlineUsers;
+      if (online.size !== userIds.length || userIds.some((id) => !online.has(id))) {
+        set({ onlineUsers: new Set(userIds) });
+      }
     });
     socket.on("presence-changed", ({ userId, online }: { userId: string; online: boolean }) => {
       set((state) => {
@@ -58,7 +62,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     // new message
     socket.on("new-message", ({ message, conversation, unreadCounts }: {
       message: Message;
-      conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "seenBy">;
+      conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "messageSequence" | "seenBy">;
       unreadCounts: Conversation["unreadCounts"];
     }) => {
       const { activeConversationId, conversations, messages, outgoingMessages, addMessage, updateConversation, fetchConversation } =
@@ -94,6 +98,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     socket.on("group-access-revoked", (change: GroupChange) => {
       useChatStore.getState().removeGroupAccess(change);
     });
+    socket.connect();
   },
 
   disconnectSocket: () => {
