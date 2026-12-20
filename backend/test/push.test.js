@@ -7,12 +7,14 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import Conversation from '#app/models/Conversation';
+import Friend from '#app/models/Friend';
 import Message from '#app/models/Message';
 import MessageOutbox from '#app/models/MessageOutbox';
 import PushDelivery from '#app/models/PushDelivery';
 import PushSubscription from '#app/models/PushSubscription';
 import Session from '#app/models/Session';
 import User from '#app/models/User';
+import VoiceCall from '#app/models/VoiceCall';
 import { protectedRoute } from '#app/middlewares/authMiddleware';
 import { globalErrorHandler } from '#app/middlewares/errorHandler';
 import conversationRoute from '#app/routes/conversationRoute';
@@ -21,6 +23,7 @@ import notificationRoute from '#app/routes/notificationRoute';
 import { dispatchMessageBatch } from '#app/services/messageOutbox.service';
 import { dispatchPushBatch } from '#app/services/pushDelivery.service';
 import { hashRefreshToken } from '#app/services/session.service';
+import { finishVoiceCall } from '#app/services/voiceCallHistory.service';
 
 const port = process.env.CHIME_TEST_MONGO_PORT;
 
@@ -192,6 +195,89 @@ test(
     assert.equal(sent.at(-1).userId, String(offline.user._id));
     assert.equal(sent.at(-1).payload.mention, false);
     assert.equal(await PushDelivery.countDocuments(), 0);
+
+    await t.test('missed calls enqueue one private push and skip read or muted calls', async () => {
+      const io = { to: () => ({ emit() {} }) };
+      const openMissed = async (recipient) => {
+        const chat = await Conversation.create({
+          type: 'direct',
+          participants: [sender, recipient].map(({ user: { _id } }) => ({ userId: _id })),
+        });
+        await Friend.create({
+          userA: sender.user._id,
+          userB: recipient.user._id,
+          requester: sender.user._id,
+          status: 'accepted',
+        });
+        const now = new Date();
+        const pending = await VoiceCall.create({
+          callId: randomUUID(),
+          conversationId: chat._id,
+          users: [sender.user._id, recipient.user._id],
+          active: true,
+          startedAt: now,
+          nextDeadline: now,
+        });
+        const finished = await Promise.all([
+          finishVoiceCall(io, { _id: pending._id }, 'timeout'),
+          finishVoiceCall(io, { _id: pending._id }, 'timeout'),
+        ]);
+        assert.equal(finished.filter(Boolean).length, 1);
+        assert.equal(await PushDelivery.countDocuments({ messageId: pending._id }), 1);
+        return { chat, pending };
+      };
+      const missed = await openMissed(offline);
+      const marked = await openMissed(online);
+      const mutedCall = await openMissed(muted);
+      const blocked = await openMissed(read);
+      const [userA, userB] = [sender.user.id, read.user.id].sort();
+      await Friend.updateOne({ userA, userB }, { $set: { status: 'blocked' } });
+      const repeated = await VoiceCall.create({
+        callId: randomUUID(),
+        conversationId: missed.chat._id,
+        users: [sender.user._id, offline.user._id],
+        active: true,
+        startedAt: new Date(),
+      });
+      await finishVoiceCall(io, { _id: repeated._id }, 'offline');
+      assert.equal(await PushDelivery.exists({ messageId: repeated._id }), null);
+      assert.equal(
+        (
+          await call(`/conversations/${marked.chat.id}/calls/seen`, online, 'PATCH', {
+            throughId: marked.pending.id,
+          })
+        ).status,
+        204,
+      );
+      assert.equal(
+        (
+          await call(`/conversations/${mutedCall.chat.id}/notifications`, muted, 'PATCH', {
+            muted: true,
+          })
+        ).status,
+        200,
+      );
+      const delivered = [];
+      await dispatchPushBatch({
+        config: {},
+        onlineUsers: async () => new Set([String(offline.user._id)]),
+        deliver: async (subscription, payload) =>
+          delivered.push({ userId: String(subscription.userId), payload }),
+      });
+      assert.deepEqual(delivered, [
+        {
+          userId: String(offline.user._id),
+          payload: {
+            conversationId: missed.chat.id,
+            messageId: missed.pending.id,
+            kind: 'missed-call',
+          },
+        },
+      ]);
+      assert.equal(await PushDelivery.countDocuments(), 0);
+      assert.ok(await VoiceCall.exists({ _id: blocked.pending._id, outcome: 'missed' }));
+    });
+
     assert.equal((await call(device, offline, 'DELETE')).status, 204);
     assert.equal(await PushSubscription.exists({ _id: offline.session._id }), null);
   },

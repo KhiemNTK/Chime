@@ -36,6 +36,7 @@ import PushDelivery from '#app/models/PushDelivery';
 import VoiceCall from '#app/models/VoiceCall';
 import { startMessageDispatcher } from '#app/services/messageOutbox.service';
 import { startPushDispatcher } from '#app/services/pushDelivery.service';
+import { startVoiceCallSweep } from '#app/services/voiceCallHistory.service';
 import { pushConfig } from '#app/libs/webPush';
 import { migrateLegacyRefreshTokens } from '#app/services/session.service';
 
@@ -49,13 +50,14 @@ if (proxyHops > 0) app.set('trust proxy', proxyHops);
 let stopDispatcher;
 let stopPresence;
 let stopPush;
+let stopVoiceSweep;
 const lifecycle = configureLifecycle({
   app,
   io,
   checkDatabase,
   closeDatabase: async () => {
     stopPresence?.();
-    await Promise.all([stopDispatcher?.(), stopPush?.()]);
+    await Promise.all([stopDispatcher?.(), stopPush?.(), stopVoiceSweep?.()]);
     await closeDatabase();
   },
 });
@@ -130,6 +132,7 @@ async function start() {
   stopDispatcher = startMessageDispatcher(socketEvents, { enablePush: !!webPush });
   if (webPush) stopPush = startPushDispatcher(io, webPush);
   stopPresence = startPresenceSync();
+  stopVoiceSweep = startVoiceCallSweep(io);
 
   server.listen(PORT);
   await once(server, 'listening');

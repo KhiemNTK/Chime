@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import Conversation from '#app/models/Conversation';
+import Friend from '#app/models/Friend';
 import Message from '#app/models/Message';
+import VoiceCall from '#app/models/VoiceCall';
 import PushDelivery from '#app/models/PushDelivery';
 import PushSubscription from '#app/models/PushSubscription';
 import Session from '#app/models/Session';
 import User from '#app/models/User';
 import { isPushEndpoint, sendPush } from '#app/libs/webPush';
 import { userRoom } from '#app/socket/conversationRooms';
+import { getSortedIds } from '#app/utils/messageHelper';
 
 const batchSize = 16;
 const maxAttempts = 5;
@@ -142,29 +145,54 @@ const reschedule = async (job, filter, error) => {
 export const dispatchPushBatch = async ({ config, onlineUsers, deliver = sendPush }) => {
   const jobs = await claimDeliveries();
   if (!jobs.length) return 0;
-  const [subscriptions, messages, sessions] = await Promise.all([
+  const callIds = jobs
+    .filter(({ kind }) => kind === 'missed-call')
+    .map(({ messageId }) => messageId);
+  const messageIds = jobs.filter(({ kind }) => !kind).map(({ messageId }) => messageId);
+  const [subscriptions, messages, sessions, calls] = await Promise.all([
     PushSubscription.find({
       _id: { $in: jobs.map(({ subscriptionId }) => subscriptionId) },
       expiresAt: { $gt: new Date() },
     }).lean(),
-    Message.find({ _id: { $in: jobs.map(({ messageId }) => messageId) }, deletedAt: null })
-      .select('conversationId senderId sequence')
-      .lean(),
+    messageIds.length
+      ? Message.find({ _id: { $in: messageIds }, deletedAt: null })
+          .select('conversationId senderId sequence')
+          .lean()
+      : [],
     Session.find({
       _id: { $in: jobs.map(({ subscriptionId }) => subscriptionId) },
       expiresAt: { $gt: new Date() },
     })
       .select('userId')
       .lean(),
+    callIds.length
+      ? VoiceCall.find({ _id: { $in: callIds }, active: false, outcome: 'missed', seenAt: null })
+          .select('conversationId users')
+          .lean()
+      : [],
   ]);
-  const conversations = await Conversation.find({
-    _id: { $in: messages.map(({ conversationId }) => conversationId) },
-  })
-    .select('participants unreadCounts')
-    .lean();
+  const pair = (users) => getSortedIds(...users.map(String));
+  const pairs = calls.map(({ users }) => {
+    const [userA, userB] = pair(users);
+    return { userA, userB };
+  });
+  const [conversations, friendships] = await Promise.all([
+    Conversation.find({
+      _id: { $in: [...messages, ...calls].map(({ conversationId }) => conversationId) },
+    })
+      .select('type participants unreadCounts')
+      .lean(),
+    pairs.length
+      ? Friend.find({ status: 'accepted', $or: pairs }).select('userA userB').lean()
+      : [],
+  ]);
+  const allowedPairs = new Set(
+    friendships.map(({ userA, userB }) => pair([userA, userB]).join(':')),
+  );
   const index = (items) => new Map(items.map((item) => [String(item._id), item]));
   const bySubscription = index(subscriptions);
   const byMessage = index(messages);
+  const byCall = index(calls);
   const bySession = index(sessions);
   const byConversation = index(conversations);
 
@@ -172,31 +200,46 @@ export const dispatchPushBatch = async ({ config, onlineUsers, deliver = sendPus
     const subscription = bySubscription.get(String(job.subscriptionId));
     const active = bySession.get(String(job.subscriptionId));
     const message = byMessage.get(String(job.messageId));
+    const call = byCall.get(String(job.messageId));
     const userId = subscription && String(subscription.userId);
-    const conversation = message && byConversation.get(String(message.conversationId));
+    const source = job.kind === 'missed-call' ? call : message;
+    const conversation = source && byConversation.get(String(source.conversationId));
+    const eligibleSource =
+      job.kind === 'missed-call'
+        ? call &&
+          String(call.users[1]) === userId &&
+          conversation?.type === 'direct' &&
+          conversation.participants.some(
+            ({ userId: id, pushMuted }) => String(id) === userId && !pushMuted,
+          ) &&
+          allowedPairs.has(pair(call.users).join(':'))
+        : needsPush(conversation, message, userId);
     const valid =
       active &&
       String(active.userId) === userId &&
       isPushEndpoint(subscription.endpoint) &&
-      needsPush(conversation, message, userId);
-    return { job, subscription, message, userId, valid };
+      eligibleSource;
+    return { job, subscription, source, userId, valid };
   });
   const offlineCandidates = [
     ...new Set(
-      eligible.filter(({ job, valid }) => valid && !job.mention).map(({ userId }) => userId),
+      eligible
+        .filter(({ job, valid }) => valid && !job.kind && !job.mention)
+        .map(({ userId }) => userId),
     ),
   ];
   const online = offlineCandidates.length
     ? await onlineUsers(offlineCandidates).catch(() => null)
     : new Set();
   await Promise.all(
-    eligible.map(async ({ job, subscription, message, userId, valid }) => {
+    eligible.map(async ({ job, subscription, source, userId, valid }) => {
       const filter = { _id: job._id, lease: job.lease };
-      if (!valid || (!job.mention && online?.has(userId))) {
+      const requiresOffline = !job.kind && !job.mention;
+      if (!valid || (requiresOffline && online?.has(userId))) {
         await PushDelivery.deleteOne(filter);
         return;
       }
-      if (!job.mention && !online) {
+      if (requiresOffline && !online) {
         // Presence outages are not evidence that recipients are offline.
         await reschedule(job, filter, {});
         return;
@@ -210,9 +253,9 @@ export const dispatchPushBatch = async ({ config, onlineUsers, deliver = sendPus
         await deliver(
           subscription,
           {
-            conversationId: String(message.conversationId),
-            messageId: String(message._id),
-            mention: job.mention,
+            conversationId: String(source.conversationId),
+            messageId: String(source._id),
+            ...(job.kind ? { kind: job.kind } : { mention: job.mention }),
           },
           config,
           ttl,

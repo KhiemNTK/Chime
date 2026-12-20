@@ -125,7 +125,7 @@ test(
     };
     const seen = [];
     const foreign = [];
-    const live = await connect(right, receiver, seen);
+    let live = await connect(right, receiver, seen);
     const foreignSocket = await connect(right, outsider, foreign);
 
     await t.test(
@@ -139,7 +139,7 @@ test(
           participants: [{ userId: sender._id }, { userId: receiver._id }],
         });
         const sendVoice = (socket, event, payload) =>
-          socket.timeout(5000).emitWithAck(`voice:${event}`, payload);
+          socket.timeout(8000).emitWithAck(`voice:${event}`, payload);
         const voiceEvent = (socket, event) =>
           once(socket, `voice:${event}`, { signal: AbortSignal.timeout(7000) }).then(
             ([payload]) => payload,
@@ -198,12 +198,118 @@ test(
         assert.equal((await sendVoice(caller, 'signal', { callId, signal })).ok, true);
         assert.deepEqual(await relayed, { callId, signal });
         assert.equal((await sendVoice(callee, 'heartbeat', { callId })).ok, true);
+        assert.equal((await sendVoice(callee, 'connected', { callId })).ok, true);
         assert.deepEqual(leaked, []);
 
         const ended = voiceEvent(callee, 'ended');
         caller.disconnect();
         assert.deepEqual(await ended, { callId, reason: 'disconnected' });
-        assert.equal(await VoiceCall.exists({ _id: callId }), null);
+        const completed = await VoiceCall.findOne({ callId }).lean();
+        assert.equal(completed.outcome, 'completed');
+        assert.equal(completed.active, false);
+        assert.ok(completed.connectedAt);
+        assert.equal(completed.callerSocket, undefined);
+
+        const missedId = randomUUID();
+        const unanswered = await connect(left, sender, []);
+        const missed = voiceEvent(live, 'history');
+        assert.equal((await start(unanswered, direct.id, missedId)).ok, true);
+        await VoiceCall.updateOne({ callId: missedId }, { $set: { nextDeadline: new Date(0) } });
+        assert.equal((await missed).outcome, 'missed');
+        assert.equal((await sendVoice(live, 'accept', { callId: missedId })).ok, false);
+        assert.equal(await VoiceCall.countDocuments({ callId: missedId }), 1);
+
+        live.disconnect();
+        receiverTab.disconnect();
+        const offlineCaller = await connect(right, sender, []);
+        const offlineId = randomUUID();
+        assert.deepEqual(await start(offlineCaller, direct.id, offlineId), {
+          ok: true,
+          offline: true,
+        });
+        assert.equal((await VoiceCall.findOne({ callId: offlineId }).lean()).endReason, 'offline');
+        live = await connect(right, receiver, seen);
+
+        const historyPath = `${right.address}/api/conversations/${direct.id}/calls`;
+        const history = (user, suffix = '', method = 'GET', body) =>
+          fetch(`${historyPath}${suffix}`, {
+            method,
+            headers: {
+              Authorization: `Bearer ${tokenFor(user)}`,
+              'Content-Type': 'application/json',
+            },
+            body: body && JSON.stringify(body),
+          });
+        assert.equal((await history(outsider)).status, 404);
+        const response = await history(receiver);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        const { calls } = await response.json();
+        assert.deepEqual(
+          calls.map(({ outcome, unread }) => [outcome, unread]),
+          [
+            ['missed', true],
+            ['missed', true],
+            ['completed', false],
+          ],
+        );
+        assert.equal(
+          (await history(receiver, '/seen', 'PATCH', { throughId: calls[1].id })).status,
+          204,
+        );
+        assert.deepEqual(
+          (await (await history(receiver)).json()).calls.map(({ unread }) => unread),
+          [true, false, false],
+        );
+        assert.ok(
+          (await (await history(sender)).json()).calls.every(
+            ({ direction, unread }) => direction === 'outgoing' && !unread,
+          ),
+        );
+        assert.equal((await history(sender, '?cursor=invalid')).status, 400);
+
+        const now = new Date();
+        await VoiceCall.insertMany(
+          Array.from({ length: 21 }, () => ({
+            callId: randomUUID(),
+            conversationId: direct._id,
+            users: [sender._id, receiver._id],
+            active: false,
+            startedAt: now,
+            endedAt: now,
+            outcome: 'cancelled',
+            purgeAt: new Date(now.getTime() + 60_000),
+          })),
+        );
+        const firstPage = await (await history(receiver)).json();
+        const finalPage = await (await history(receiver, `?cursor=${firstPage.nextCursor}`)).json();
+        assert.equal(firstPage.calls.length, 20);
+        assert.equal(finalPage.calls.length, 4);
+        assert.equal(finalPage.nextCursor, null);
+        assert.equal(
+          new Set([...firstPage.calls, ...finalPage.calls].map(({ id }) => id)).size,
+          24,
+        );
+
+        const transient = await startBackend(cwd, databaseUrl, secret, children);
+        const lostCaller = await connect(transient, sender, []);
+        const interruptedId = randomUUID();
+        const recovered = voiceEvent(live, 'history');
+        assert.equal((await start(lostCaller, direct.id, interruptedId)).ok, true);
+        await transient.stop();
+        await VoiceCall.updateOne(
+          { callId: interruptedId },
+          { $set: { nextDeadline: new Date(0) } },
+        );
+        const event = await recovered;
+        assert.equal(event.outcome, 'missed');
+        assert.ok(await VoiceCall.exists({ _id: event.id, callId: interruptedId, active: false }));
+
+        const duringOutage = await connect(left, sender, []);
+        const retryId = randomUUID();
+        const stillRinging = voiceEvent(live, 'incoming');
+        assert.equal((await start(duringOutage, direct.id, retryId)).ok, true);
+        assert.equal((await stillRinging).callId, retryId);
+        assert.equal((await sendVoice(duringOutage, 'end', { callId: retryId })).ok, true);
       },
     );
 

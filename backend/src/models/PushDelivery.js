@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 const deliverySchema = new Schema({
   messageId: { type: Schema.Types.ObjectId, required: true },
+  kind: { type: String, enum: ['missed-call'] },
   subscriptionId: { type: Schema.Types.ObjectId, required: true },
   mention: { type: Boolean, required: true },
   availableAt: { type: Date, required: true },

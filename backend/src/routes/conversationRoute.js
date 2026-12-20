@@ -18,6 +18,7 @@ import { deleteMessage, editMessage } from '#app/controllers/messageController';
 import { getConversationMute, setConversationMute } from '#app/services/pushSubscription.service';
 import { objectIdSchema } from '#app/validations/conversation.validation';
 import { submitReport } from '#app/controllers/moderationController';
+import { listVoiceCalls, seeMissedCalls } from '#app/services/voiceCallHistory.service';
 
 const router = Router();
 const limitReports = rateLimit({
@@ -40,6 +41,19 @@ const limitUploads = rateLimit({
 router.post('/', validateCreateConversation, checkGroupFriendship, createConversation);
 router.get('/', getConversations);
 router.get('/:conversationId', getConversation);
+router.get('/:conversationId/calls', async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const cursor = z.string().min(1).max(128).optional().parse(req.query.cursor);
+  return res
+    .set('Cache-Control', 'no-store')
+    .json(await listVoiceCalls(conversationId, req.user._id, cursor));
+});
+router.patch('/:conversationId/calls/seen', async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const { throughId } = z.object({ throughId: objectIdSchema }).parse(req.body);
+  await seeMissedCalls(conversationId, req.user._id, throughId);
+  return res.sendStatus(204);
+});
 router.get('/:conversationId/messages', getMessages);
 router.get('/:conversationId/messages/search', searchMessages);
 router.get('/:conversationId/messages/:messageId/context', getMessageContext);

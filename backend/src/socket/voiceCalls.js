@@ -4,6 +4,7 @@ import VoiceCall from '#app/models/VoiceCall';
 import { HttpError } from '#app/services/auth.service';
 import { requireDirectFriendship } from '#app/services/direct-conversation.service';
 import { userRoom } from '#app/socket/conversationRooms';
+import { expireVoiceCalls, finishVoiceCall } from '#app/services/voiceCallHistory.service';
 
 const ringMs = 30_000;
 const leaseMs = 60_000;
@@ -32,16 +33,9 @@ const signalSchema = callKey.extend({
 });
 
 const active = (now = new Date()) => ({
-  callerUntil: { $gt: now },
-  calleeUntil: { $gt: now },
+  active: true,
+  nextDeadline: { $gt: now },
 });
-
-const notifyEnd = (io, call, reason) => {
-  io.to([call.callerSocket, userRoom(call.users[1])]).emit('voice:ended', {
-    callId: call._id,
-    reason,
-  });
-};
 
 export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
   const userId = socket.data.userId;
@@ -88,21 +82,21 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
     const calleeId = recipient.userId.toString();
     await requireDirectFriendship(userId, calleeId);
     const room = userRoom(calleeId);
-    if (!(await isVoicePeerOnline(calleeId))) throw new HttpError(409, 'This person is offline');
-
+    // During a cluster presence outage the recipient can still receive the room broadcast.
+    const offline = (await isVoicePeerOnline(calleeId).catch(() => null)) === false;
     const users = [userId, calleeId];
-    const expiredAt = new Date();
-    const expiresAt = new Date(expiredAt.getTime() + ringMs);
-    // MongoDB TTL cleanup is asynchronous, so release expired reservations on demand.
-    await VoiceCall.deleteMany({
-      users: { $in: users },
-      $or: [{ callerUntil: { $lte: expiredAt } }, { calleeUntil: { $lte: expiredAt } }],
-    });
+    await expireVoiceCalls(io, { users: { $in: users } }, users.length);
+    if (!socket.connected) throw new HttpError(409, 'The call connection was lost');
+    const startedAt = new Date();
+    const expiresAt = new Date(startedAt.getTime() + ringMs);
     try {
       await VoiceCall.create({
-        _id: callId,
+        callId,
         conversationId,
         users,
+        active: true,
+        startedAt,
+        nextDeadline: expiresAt,
         callerSocket: socket.id,
         callerUntil: expiresAt,
         calleeUntil: expiresAt,
@@ -111,8 +105,12 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
       if (error.code === 11000) throw new HttpError(409, 'One of you is already in a call');
       throw error;
     }
+    if (offline) {
+      await finishVoiceCall(io, { callId, callerSocket: socket.id }, 'offline');
+      return { data: { offline: true } };
+    }
     if (!socket.connected) {
-      await VoiceCall.deleteOne({ _id: callId, callerSocket: socket.id });
+      await finishVoiceCall(io, { callId, callerSocket: socket.id }, 'disconnected');
       throw new HttpError(409, 'The call connection was lost');
     }
 
@@ -128,7 +126,7 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
   });
 
   handle('accept', callKey, async ({ callId }) => {
-    const ringing = { _id: callId, 'users.1': userId, calleeSocket: { $exists: false } };
+    const ringing = { callId, 'users.1': userId, calleeSocket: { $exists: false } };
     const pending = await VoiceCall.findOne({ ...ringing, ...active() }).lean();
     if (!pending) throw new HttpError(409, 'This call is no longer available');
     await requireDirectFriendship(pending.users[0], userId);
@@ -137,16 +135,20 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
     const until = new Date(now.getTime() + leaseMs);
     const call = await VoiceCall.findOneAndUpdate(
       { ...ringing, ...active(now) },
-      { $set: { calleeSocket: socket.id, callerUntil: until, calleeUntil: until } },
+      {
+        $set: {
+          calleeSocket: socket.id,
+          acceptedAt: now,
+          callerUntil: until,
+          calleeUntil: until,
+          nextDeadline: until,
+        },
+      },
       { new: true },
     ).lean();
     if (!call) throw new HttpError(409, 'This call is no longer available');
     if (!socket.connected) {
-      const deleted = await VoiceCall.findOneAndDelete({
-        _id: callId,
-        calleeSocket: socket.id,
-      }).lean();
-      if (deleted) notifyEnd(io, deleted, 'disconnected');
+      await finishVoiceCall(io, { callId, calleeSocket: socket.id }, 'disconnected');
       throw new HttpError(409, 'The call connection was lost');
     }
     return {
@@ -159,25 +161,27 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
   });
 
   handle('decline', callKey, async ({ callId }) => {
-    const call = await VoiceCall.findOneAndDelete({
-      _id: callId,
-      'users.1': userId,
-      calleeSocket: { $exists: false },
-      ...active(),
-    }).lean();
+    const call = await finishVoiceCall(
+      io,
+      {
+        callId,
+        'users.1': userId,
+        calleeSocket: { $exists: false },
+        ...active(),
+      },
+      'declined',
+    );
     if (!call) throw new HttpError(409, 'This call is no longer available');
-    notifyEnd(io, call, 'declined');
     return {};
   });
 
   handle('end', callKey, async ({ callId }) => {
-    const call = await VoiceCall.findOneAndDelete({ _id: callId, ...ownSocket }).lean();
-    if (call) notifyEnd(io, call, 'ended');
+    await finishVoiceCall(io, { callId, ...ownSocket }, 'ended');
     return {};
   });
 
   const selected = (callId) => ({
-    _id: callId,
+    callId,
     calleeSocket: { $exists: true },
     ...ownSocket,
     ...active(),
@@ -191,16 +195,23 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
       await requireDirectFriendship(...call.users);
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
-      const deleted = await VoiceCall.findOneAndDelete(filter).lean();
-      if (deleted) notifyEnd(io, deleted, 'unavailable');
+      await finishVoiceCall(io, filter, 'unavailable');
       throw error;
     }
     const deadline = call.callerSocket === socket.id ? 'callerUntil' : 'calleeUntil';
-    const renewed = await VoiceCall.updateOne(
-      { ...filter, ...active() },
-      { $max: { [deadline]: new Date(Date.now() + leaseMs) } },
-    );
+    const renewed = await VoiceCall.updateOne({ ...filter, ...active() }, [
+      { $set: { [deadline]: { $max: [`$${deadline}`, new Date(Date.now() + leaseMs)] } } },
+      { $set: { nextDeadline: { $min: ['$callerUntil', '$calleeUntil'] } } },
+    ]);
     if (!renewed.matchedCount) throw new HttpError(409, 'The call connection was lost');
+    return {};
+  });
+
+  handle('connected', callKey, async ({ callId }) => {
+    await VoiceCall.updateOne(
+      { ...selected(callId), connectedAt: null },
+      { $set: { connectedAt: new Date() } },
+    );
     return {};
   });
 
@@ -230,11 +241,8 @@ export const registerVoiceCalls = (io, socket, iceFor, isVoicePeerOnline) => {
   });
 
   socket.on('disconnect', () => {
-    void VoiceCall.findOneAndDelete(ownSocket)
-      .lean()
-      .then((call) => {
-        if (call) notifyEnd(io, call, 'disconnected');
-      })
-      .catch((error) => console.error('Voice call disconnect cleanup failed', error.name));
+    void finishVoiceCall(io, ownSocket, 'disconnected').catch((error) =>
+      console.error('Voice call disconnect cleanup failed', error.name),
+    );
   });
 };

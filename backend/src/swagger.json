@@ -542,6 +542,60 @@
         }
       }
     },
+    "/conversations/{conversationId}/calls": {
+      "get": {
+        "summary": "List voice calls in a direct conversation",
+        "tags": ["Conversations"],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          { "name": "cursor", "in": "query", "schema": { "type": "string", "maxLength": 128 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 20 calls with direction, outcome, timestamps, unread state and nextCursor"
+          },
+          "400": { "description": "Invalid conversation ID or cursor" },
+          "404": { "description": "Direct conversation unavailable to this user" }
+        }
+      }
+    },
+    "/conversations/{conversationId}/calls/seen": {
+      "patch": {
+        "summary": "Mark the recipient's missed calls seen through a history entry",
+        "tags": ["Conversations"],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["throughId"],
+                "properties": {
+                  "throughId": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": { "description": "Eligible missed calls marked seen" },
+          "404": { "description": "Conversation or history entry unavailable to this user" }
+        }
+      }
+    },
     "/conversations/{conversationId}/messages": {
       "parameters": [
         { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
