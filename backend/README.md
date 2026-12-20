@@ -2,9 +2,16 @@
 
 - Run `npm ci` and `npm start` from `backend`. MongoDB must support transactions. Use a replica set or a sharded cluster.
 - Point liveness checks at `GET /health/live` and readiness checks at `GET /health/ready`. The ready endpoint checks the database with a bounded timeout. Allow at least 10 seconds for shutdown after `SIGTERM`.
-- Deploy the frontend and backend together for conversation pagination and presence updates. Run one backend replica. Socket.IO rooms, presence and auth rate limits use per-process memory.
+- Deploy the frontend and backend together for the Socket.IO `chat-ready` event and sequenced message history. Stop old backend writers before enabling the new versions so all new messages receive a sequence.
 - Run `npm test` for local tests. Set `CHIME_TEST_MONGO_PORT` to the port of a local MongoDB replica set to include transaction and pagination tests. CI starts an isolated replica set automatically.
 - Import backend source modules with `#app/` and omit the `.js` suffix. For example, use `#app/libs/db`. Node resolves the alias through `package.json` for the server, scripts, and tests.
+
+## Running multiple backend instances
+
+- Point every instance at the same MongoDB database and JWT signing secret. The Socket.IO MongoDB adapter uses a Change Stream on `socket_events`, with a ten-minute TTL for transport events. The frontend uses WebSocket transport. Configure the load balancer to forward WebSocket upgrades, and use sticky sessions if a client enables HTTP long-polling. HTTP auth and upload rate limits are per instance. [Socket.IO MongoDB adapter](https://socket.io/docs/v4/mongo-adapter/)
+- A message, its conversation update, and its `messageoutboxes` entry commit together. A worker moves a batch of entries into the adapter collection in a second MongoDB transaction. If an instance stops before that transaction commits, another instance can dispatch the same pending entries. Pending entries have no TTL. Monitor pending outbox count and dispatch errors when operating the service.
+- Socket.IO delivery is transient at the client. On reconnect, clients wait for their user room and reload missing history from MongoDB, merging by message ID. Per-conversation message sequences determine the order across instances. Legacy messages keep their previous order ahead of sequenced messages. Presence is reconciled across instances every 15 seconds while there are local clients.
+- With `CHIME_TEST_MONGO_PORT` set, `npm test` automatically starts two isolated backend processes, stops one after a burst of concurrent sends, and checks live delivery, duplicate retries and history recovery. The transaction suite also forces a failure after writing the socket batch to exercise outbox rollback.
 
 ## S3 attachments
 
