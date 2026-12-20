@@ -8,6 +8,7 @@ import StatusBadge from "./StatusBadge";
 import GroupChatAvatar from "./GroupChatAvatar";
 import GroupSettingsDialog from "./GroupSettingsDialog";
 import MessageSearchDialog from "./MessageSearchDialog";
+import ConversationNotifications from "./ConversationNotifications";
 import { useSocketStore } from "@/stores/useSocketStore";
 
 const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
@@ -70,6 +71,7 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
                     </h2>
                 </div>
                 {onShowContext && <MessageSearchDialog key={chat._id} conversationId={chat._id} onSelect={onShowContext} />}
+                <ConversationNotifications key={`notifications-${chat._id}`} conversationId={chat._id} />
                 {chat.type === "group" && <GroupSettingsDialog key={chat._id} conversation={chat} />}
             </div>
         </header>

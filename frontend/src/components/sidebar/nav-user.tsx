@@ -27,6 +27,7 @@ import {
 import type { User } from "@/types/user";
 import Logout from "@/components/auth/logout";
 import { useState } from "react";
+import NotificationSettings from "./NotificationSettings";
 
 export function NavUser({
   user,
@@ -34,7 +35,7 @@ export function NavUser({
   user: User
 }) {
   const { isMobile } = useSidebar();
-  const [, setFriendRequestOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [, setProfileOpen] = useState(false);
 
   return (
@@ -82,9 +83,9 @@ export function NavUser({
                   <UserIcon className="text-muted-foreground dark:group-focus:text-accent-foreground!" />
                   Account
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setFriendRequestOpen(true)}>
+                <DropdownMenuItem onSelect={() => setNotificationsOpen(true)}>
                   <Bell className="text-muted-foreground dark:group-focus:text-accent-foreground!" />
-                  Notification
+                  Notifications
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
@@ -98,6 +99,7 @@ export function NavUser({
           </DropdownMenu>
         </SidebarMenuItem>
       </SidebarMenu>
+      {notificationsOpen && <NotificationSettings onClose={() => setNotificationsOpen(false)} />}
     </>
   )
 }

@@ -1,8 +1,10 @@
 import type { Conversation, Message } from "@/types/chat";
-import { Paperclip, Send, X } from "lucide-react";
+import { AtSign, Paperclip, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { messagePreview } from "@/lib/chat.utils";
 import { useChatStore } from "@/stores/useChatStore";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import EmojiPicker from "./EmojiPicker";
@@ -30,6 +32,10 @@ const MessageInput = ({
   onClearReply: () => void;
 }) => {
   const queueMessage = useChatStore((state) => state.queueMessage);
+  const currentUserId = useAuthStore((state) => state.user?._id);
+  const mentionable = selectedConvo.participants.filter(({ _id, username }) =>
+    _id !== currentUserId && !!username && /^[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*$/u.test(username),
+  );
   const [value, setValue] = useState("");
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState("");
@@ -137,6 +143,26 @@ const MessageInput = ({
         >
           <Paperclip />
         </Button>
+        {selectedConvo.type === "group" && mentionable.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" aria-label="Mention someone"><AtSign /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="max-h-60 overflow-y-auto" onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              messageInput.current?.focus();
+            }}>
+              {mentionable.map(({ _id, username, displayName }) => (
+                <DropdownMenuItem key={_id} onSelect={() => setValue((draft) => {
+                  const next = `${draft.trimEnd()}${draft.trimEnd() ? " " : ""}@${username} `;
+                  return next.length <= maxContentLength ? next : draft;
+                })}>
+                  {displayName} <span className="text-muted-foreground">@{username}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <div className="relative min-w-0 flex-1">
           <Input
             ref={messageInput}
