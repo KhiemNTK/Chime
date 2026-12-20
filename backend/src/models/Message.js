@@ -35,6 +35,10 @@ const messageSchema = new Schema(
 // Compound index for efficient message pagination within a conversation
 messageSchema.index({ conversationId: 1, _id: -1 });
 messageSchema.index(
+  { conversationId: 1, content: 'text' },
+  { name: 'conversation_message_search', default_language: 'none' },
+);
+messageSchema.index(
   { conversationId: 1, senderId: 1, clientMessageId: 1 },
   { unique: true, partialFilterExpression: { clientMessageId: { $exists: true } } },
 );

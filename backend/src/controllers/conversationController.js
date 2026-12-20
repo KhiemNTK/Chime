@@ -8,6 +8,7 @@ import {
   getMessagesQuerySchema,
   markAsSeenSchema,
   objectIdSchema,
+  searchMessagesQuerySchema,
   updateGroupSchema,
 } from '../validations/conversation.validation.js';
 
@@ -62,6 +63,28 @@ export const markAsSeen = async (req, res) => {
     conversationId,
     req.user._id,
     lastMessageId,
+  );
+  return res.status(200).json(result);
+};
+
+export const searchMessages = async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const query = searchMessagesQuerySchema.parse(req.query);
+  const result = await conversationService.searchMessagesService(
+    conversationId,
+    req.user._id,
+    query,
+  );
+  return res.status(200).json(result);
+};
+
+export const getMessageContext = async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const messageId = objectIdSchema.parse(req.params.messageId);
+  const result = await conversationService.getMessageContextService(
+    conversationId,
+    messageId,
+    req.user._id,
   );
   return res.status(200).json(result);
 };

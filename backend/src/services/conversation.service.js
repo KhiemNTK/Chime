@@ -146,7 +146,7 @@ export const getConversationService = async (userId, conversationId) => {
   return formatSidebarConversation(conversation);
 };
 
-export const getMessagesService = async (conversationId, limit, cursor, userId) => {
+const requireConversationMember = async (conversationId, userId) => {
   const isParticipant = await Conversation.exists({
     _id: conversationId,
     'participants.userId': userId,
@@ -155,6 +155,32 @@ export const getMessagesService = async (conversationId, limit, cursor, userId) 
   if (!isParticipant) {
     throw new HttpError(403, 'Access denied: You are not a participant');
   }
+};
+
+const messageSender = {
+  path: 'senderId',
+  select: 'displayName avatarUrl',
+  transform: (user, id) => user ?? { _id: id },
+};
+
+const formatMessage = ({ senderId: user, ...message }) => {
+  const senderId = user?._id?.toString() ?? '';
+  return {
+    ...message,
+    senderId,
+    sender: {
+      _id: senderId,
+      displayName: user?.displayName ?? null,
+      avatarUrl: user?.avatarUrl ?? null,
+    },
+  };
+};
+
+const findMessages = (query, order, limit) =>
+  Message.find(query).sort({ _id: order }).limit(limit).populate(messageSender).lean();
+
+export const getMessagesService = async (conversationId, limit, cursor, userId) => {
+  await requireConversationMember(conversationId, userId);
 
   const query = { conversationId };
 
@@ -162,11 +188,7 @@ export const getMessagesService = async (conversationId, limit, cursor, userId) 
     query._id = { $lt: cursor };
   }
 
-  let messages = await Message.find(query)
-    .sort({ _id: -1 })
-    .limit(limit + 1)
-    .populate('senderId', 'displayName avatarUrl')
-    .lean();
+  const messages = await findMessages(query, -1, limit + 1);
 
   let nextCursor = null;
 
@@ -176,19 +198,53 @@ export const getMessagesService = async (conversationId, limit, cursor, userId) 
     nextCursor = lastMessage._id;
   }
 
-  messages = messages.reverse();
+  return { messages: messages.reverse().map(formatMessage), nextCursor };
+};
 
-  const formatted = messages.map((m) => ({
-    ...m,
-    senderId: m.senderId?._id?.toString() ?? m.senderId?.toString(),
-    sender: {
-      _id: m.senderId?._id?.toString() ?? m.senderId?.toString(),
-      displayName: m.senderId?.displayName ?? null,
-      avatarUrl: m.senderId?.avatarUrl ?? null,
-    },
-  }));
+const searchPageSize = 20;
+const contextRadius = 12;
 
-  return { messages: formatted, nextCursor };
+export const searchMessagesService = async (conversationId, userId, { q, cursor }) => {
+  await requireConversationMember(conversationId, userId);
+  const words = q
+    .normalize('NFC')
+    .match(/[\p{L}\p{N}\p{M}]+/gu)
+    .join(' ');
+  const query = {
+    conversationId,
+    $text: { $search: `"${words}"` },
+    ...(cursor && { _id: { $lt: cursor } }),
+  };
+  const messages = await findMessages(query, -1, searchPageSize + 1)
+    .maxTimeMS(3000)
+    .catch((error) => {
+      if (error.code === 50)
+        throw new HttpError(503, 'Search took too long. Try a more specific phrase.');
+      throw error;
+    });
+  const hasMore = messages.length > searchPageSize;
+  if (hasMore) messages.pop();
+  return {
+    messages: messages.map(formatMessage),
+    nextCursor: hasMore ? messages.at(-1)._id : null,
+  };
+};
+
+export const getMessageContextService = async (conversationId, messageId, userId) => {
+  await requireConversationMember(conversationId, userId);
+  const anchor = await Message.findOne({ conversationId, _id: messageId })
+    .populate(messageSender)
+    .lean();
+  if (!anchor) throw new HttpError(404, 'Message not found in this conversation');
+
+  const [older, newer] = await Promise.all([
+    findMessages({ conversationId, _id: { $lt: messageId } }, -1, contextRadius),
+    findMessages({ conversationId, _id: { $gt: messageId } }, 1, contextRadius),
+  ]);
+  return {
+    anchorId: anchor._id,
+    messages: [...older.reverse(), anchor, ...newer].map(formatMessage),
+  };
 };
 
 export const markAsSeenService = async (conversationId, userId, lastMessageId) => {

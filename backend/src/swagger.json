@@ -403,6 +403,63 @@
         }
       }
     },
+    "/conversations/{conversationId}/messages/search": {
+      "get": {
+        "summary": "Search a conversation by word or phrase",
+        "tags": ["Conversations"],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 160 }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Use nextCursor from the previous response",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 20 matching messages, newest first, with nextCursor or null"
+          },
+          "400": { "description": "Invalid search query, cursor, or conversation ID" },
+          "403": { "description": "Conversation membership required" },
+          "503": { "description": "Search exceeded the query time limit" }
+        }
+      }
+    },
+    "/conversations/{conversationId}/messages/{messageId}/context": {
+      "get": {
+        "summary": "Load a window of messages around a selected result",
+        "tags": ["Conversations"],
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          { "name": "messageId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "anchorId plus the selected message and up to 12 messages on each side, oldest first"
+          },
+          "400": { "description": "Invalid conversation or message ID" },
+          "403": { "description": "Conversation membership required" },
+          "404": { "description": "Message not found in this conversation" }
+        }
+      }
+    },
     "/conversations/{conversationId}/group": {
       "patch": {
         "summary": "Manage a group or leave it",

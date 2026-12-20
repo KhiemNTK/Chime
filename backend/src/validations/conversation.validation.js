@@ -47,6 +47,18 @@ export const getMessagesQuerySchema = z.object({
   cursor: objectIdSchema.optional(),
 });
 
+export const searchMessagesQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .refine((value) => /[\p{L}\p{N}]/u.test(value), {
+      message: 'Enter a word or phrase to search',
+    }),
+  cursor: objectIdSchema.optional(),
+});
+
 const conversationCursor = z.tuple([
   z.union([
     z.literal('null').transform(() => null),

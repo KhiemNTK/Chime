@@ -19,9 +19,14 @@ import { refreshTokenService, signOutService } from '../src/services/auth.servic
 import {
   getConversationsService,
   getConversationService,
+  getMessageContextService,
   getMessagesService,
+  searchMessagesService,
 } from '../src/services/conversation.service.js';
-import { getConversationsQuerySchema } from '../src/validations/conversation.validation.js';
+import {
+  getConversationsQuerySchema,
+  searchMessagesQuerySchema,
+} from '../src/validations/conversation.validation.js';
 import { checkGroupFriendship } from '../src/middlewares/friendMiddleware.js';
 import {
   acceptFriendRequestService,
@@ -513,6 +518,86 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       await manage(remaining, { action: 'leave' });
       assert.equal((await Conversation.findById(id)).participants.length, 0);
       assert.equal(await Message.countDocuments({ conversationId: id }), 1);
+    },
+  );
+
+  await t.test(
+    'message search paginates within the conversation and opens the correct context',
+    async () => {
+      const [conversation, other] = await Conversation.create(
+        ['Search fixture', 'Other conversation'].map((name) => ({
+          type: 'group',
+          group: { name, createdBy: first },
+          participants: [{ userId: first }, { userId: second }],
+        })),
+      );
+      const messages = await Message.insertMany(
+        Array.from({ length: 80 }, (_, index) => ({
+          _id: new mongoose.Types.ObjectId(),
+          conversationId: conversation._id,
+          senderId: first,
+          content: index >= 10 && index < 35 ? `Road Map ${index}` : `Road release map ${index}`,
+        })),
+      );
+      const unrelated = await Message.create({
+        conversationId: other._id,
+        senderId: first,
+        content: 'Road Map outside the conversation',
+      });
+      const vietnamese = await Message.create({
+        conversationId: conversation._id,
+        senderId: second,
+        content: 'K\u1ebf ho\u1ea1ch \u0110\u00e0 N\u1eb5ng',
+      });
+
+      const params = searchMessagesQuerySchema.parse({ q: '  ROAD MAP  ' });
+      const page = await searchMessagesService(conversation._id, first, params);
+      assert.equal(page.messages.length, 20);
+      assert.deepEqual(page.nextCursor, messages[15]._id);
+      assert.equal(page.messages[0].sender.displayName, 'first');
+      assert.equal(page.messages[0].senderId, String(first));
+      const lastPage = await searchMessagesService(
+        conversation._id,
+        first,
+        searchMessagesQuerySchema.parse({ ...params, cursor: String(page.nextCursor) }),
+      );
+      assert.equal(lastPage.nextCursor, null);
+      assert.deepEqual(
+        [...page.messages, ...lastPage.messages].map((message) => String(message._id)),
+        messages
+          .slice(10, 35)
+          .reverse()
+          .map((message) => String(message._id)),
+      );
+      const localized = await searchMessagesService(conversation._id, first, {
+        q: '\u0110\u00e0 N\u1eb5ng'.normalize('NFD'),
+      });
+      assert.deepEqual(
+        localized.messages.map((message) => String(message._id)),
+        [String(vietnamese._id)],
+      );
+      assert.equal(searchMessagesQuerySchema.safeParse({ q: '!?-' }).success, false);
+      assert.equal(
+        searchMessagesQuerySchema.safeParse({ q: 'road', cursor: 'bad' }).success,
+        false,
+      );
+
+      const context = await getMessageContextService(conversation._id, messages[15]._id, first);
+      assert.deepEqual(context.anchorId, messages[15]._id);
+      assert.deepEqual(
+        context.messages.map((message) => String(message._id)),
+        messages.slice(3, 28).map((message) => String(message._id)),
+      );
+      const start = await getMessageContextService(conversation._id, messages[0]._id, first);
+      assert.deepEqual(start.messages[0]._id, start.anchorId);
+      assert.equal(start.messages.length, 13);
+      await assert.rejects(searchMessagesService(conversation._id, third, params), { status: 403 });
+      await assert.rejects(getMessageContextService(conversation._id, messages[15]._id, third), {
+        status: 403,
+      });
+      await assert.rejects(getMessageContextService(conversation._id, unrelated._id, first), {
+        status: 404,
+      });
     },
   );
 
