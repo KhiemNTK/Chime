@@ -37,14 +37,20 @@ function MessageSearch({
   >();
   const [pending, setPending] = useState<"search" | "more" | "context">();
   const [error, setError] = useState<string>();
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<{
+    controller: AbortController;
+    query?: string;
+  } | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => request.current?.controller.abort(), []);
 
   const load = async (query: string, cursor?: string) => {
-    if (request.current || !query) return;
+    const current = request.current;
+    if (!query || (current && (cursor || current.query === query))) return;
+    current?.controller.abort();
+
     const controller = new AbortController();
-    request.current = controller;
+    request.current = { controller, query: cursor ? undefined : query };
     setPending(cursor ? "more" : "search");
     setError(undefined);
     if (!cursor) setResults(undefined);
@@ -86,7 +92,7 @@ function MessageSearch({
   const openMessage = async (messageId: string) => {
     if (request.current) return;
     const controller = new AbortController();
-    request.current = controller;
+    request.current = { controller };
     setError(undefined);
     setPending("context");
     try {
@@ -120,7 +126,7 @@ function MessageSearch({
             autoComplete="off"
             onChange={(event) => setInput(event.target.value)}
           />
-          <Button type="submit" disabled={!input.trim() || !!pending}>
+          <Button type="submit" disabled={!input.trim()}>
             Search
           </Button>
         </div>

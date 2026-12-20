@@ -10,14 +10,15 @@ import GroupSettingsDialog from "./GroupSettingsDialog";
 import MessageSearchDialog from "./MessageSearchDialog";
 import { useSocketStore } from "@/stores/useSocketStore";
 
-const ChatWindowHeader = ({ chat, onShowContext }: {
+const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
     chat?: Conversation;
     onShowContext?: (context: MessageContext) => void;
 }) => {
-    const { conversations, activeConversationId } = useChatStore();
-    const { user } = useAuthStore();
-    chat = chat ?? conversations.find((c) => c._id?.toString() === activeConversationId?.toString());
-    const otherUser = chat?.type === "direct" ? chat.participants.find((p) => p._id !== user?._id) : undefined;
+    const chat = useChatStore((state) => selectedChat ?? state.conversations.find(
+        (conversation) => conversation._id === state.activeConversationId,
+    ));
+    const userId = useAuthStore((state) => state.user?._id);
+    const otherUser = chat?.type === "direct" ? chat.participants.find((p) => p._id !== userId) : undefined;
     const isOnline = useSocketStore((state) => !!otherUser && state.onlineUsers.has(otherUser._id));
 
     if (!chat) {
@@ -28,7 +29,7 @@ const ChatWindowHeader = ({ chat, onShowContext }: {
         );
     }
 
-    if (chat.type === "direct" && (!user || !otherUser)) return;
+    if (chat.type === "direct" && (!userId || !otherUser)) return;
 
     return (
         <header className="sticky top-0 z-10 px-4 py-2 flex items-center bg-background">
