@@ -160,6 +160,7 @@ const requireConversationMember = async (conversationId, userId) => {
 const messageSender = {
   path: 'senderId',
   select: 'displayName avatarUrl',
+  options: { lean: true },
   transform: (user, id) => user ?? { _id: id },
 };
 
@@ -177,7 +178,12 @@ const formatMessage = ({ senderId: user, ...message }) => {
 };
 
 const findMessages = (query, order, limit) =>
-  Message.find(query).sort({ _id: order }).limit(limit).populate(messageSender).lean();
+  Message.find(query).sort({ _id: order }).limit(limit).lean();
+
+const formatMessages = async (messages) => {
+  await Message.populate(messages, messageSender);
+  return messages.map(formatMessage);
+};
 
 export const getMessagesService = async (conversationId, limit, cursor, userId) => {
   await requireConversationMember(conversationId, userId);
@@ -198,7 +204,7 @@ export const getMessagesService = async (conversationId, limit, cursor, userId) 
     nextCursor = lastMessage._id;
   }
 
-  return { messages: messages.reverse().map(formatMessage), nextCursor };
+  return { messages: await formatMessages(messages.reverse()), nextCursor };
 };
 
 const searchPageSize = 20;
@@ -225,25 +231,24 @@ export const searchMessagesService = async (conversationId, userId, { q, cursor 
   const hasMore = messages.length > searchPageSize;
   if (hasMore) messages.pop();
   return {
-    messages: messages.map(formatMessage),
+    messages: await formatMessages(messages),
     nextCursor: hasMore ? messages.at(-1)._id : null,
   };
 };
 
 export const getMessageContextService = async (conversationId, messageId, userId) => {
   await requireConversationMember(conversationId, userId);
-  const anchor = await Message.findOne({ conversationId, _id: messageId })
-    .populate(messageSender)
-    .lean();
-  if (!anchor) throw new HttpError(404, 'Message not found in this conversation');
-
-  const [older, newer] = await Promise.all([
-    findMessages({ conversationId, _id: { $lt: messageId } }, -1, contextRadius),
+  const [anchorAndOlder, newer] = await Promise.all([
+    findMessages({ conversationId, _id: { $lte: messageId } }, -1, contextRadius + 1),
     findMessages({ conversationId, _id: { $gt: messageId } }, 1, contextRadius),
   ]);
+  const anchor = anchorAndOlder[0];
+  if (!anchor?._id.equals(messageId)) {
+    throw new HttpError(404, 'Message not found in this conversation');
+  }
   return {
     anchorId: anchor._id,
-    messages: [...older.reverse(), anchor, ...newer].map(formatMessage),
+    messages: await formatMessages([...anchorAndOlder.reverse(), ...newer]),
   };
 };
 

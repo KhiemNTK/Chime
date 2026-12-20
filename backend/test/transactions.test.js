@@ -531,11 +531,12 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
           participants: [{ userId: first }, { userId: second }],
         })),
       );
+      const missingSenderId = new mongoose.Types.ObjectId();
       const messages = await Message.insertMany(
         Array.from({ length: 80 }, (_, index) => ({
           _id: new mongoose.Types.ObjectId(),
           conversationId: conversation._id,
-          senderId: first,
+          senderId: index === 18 ? missingSenderId : first,
           content: index >= 10 && index < 35 ? `Road Map ${index}` : `Road release map ${index}`,
         })),
       );
@@ -556,6 +557,14 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       assert.deepEqual(page.nextCursor, messages[15]._id);
       assert.equal(page.messages[0].sender.displayName, 'first');
       assert.equal(page.messages[0].senderId, String(first));
+      const missingSender = {
+        _id: String(missingSenderId),
+        displayName: null,
+        avatarUrl: null,
+      };
+      const resultWithoutSender = page.messages.find(({ _id }) => _id.equals(messages[18]._id));
+      assert.deepEqual(resultWithoutSender.sender, missingSender);
+      assert.equal(resultWithoutSender.senderId, String(missingSenderId));
       const lastPage = await searchMessagesService(
         conversation._id,
         first,
@@ -588,9 +597,14 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
         context.messages.map((message) => String(message._id)),
         messages.slice(3, 28).map((message) => String(message._id)),
       );
+      const contextWithoutSender = context.messages.find(({ _id }) => _id.equals(messages[18]._id));
+      assert.deepEqual(contextWithoutSender.sender, missingSender);
       const start = await getMessageContextService(conversation._id, messages[0]._id, first);
       assert.deepEqual(start.messages[0]._id, start.anchorId);
       assert.equal(start.messages.length, 13);
+      const end = await getMessageContextService(conversation._id, vietnamese._id, first);
+      assert.deepEqual(end.messages.at(-1)._id, end.anchorId);
+      assert.equal(end.messages.length, 13);
       await assert.rejects(searchMessagesService(conversation._id, third, params), { status: 403 });
       await assert.rejects(getMessageContextService(conversation._id, messages[15]._id, third), {
         status: 403,
