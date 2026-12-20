@@ -16,6 +16,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --prefix backend
+      - run: npm run type-check --prefix backend
+      - run: npm run build --prefix backend
       - name: Start MongoDB replica set
         run: |
           docker run --detach --name chime-mongo --publish 127.0.0.1:27077:27077 mongo:8.0 mongod --port 27077 --replSet chime-ci --bind_ip_all
@@ -30,7 +32,7 @@ jobs:
           done
           docker logs chime-mongo
           exit 1
-      - run: npm test --prefix backend
+      - run: npm run test:compiled --prefix backend
         env:
           CHIME_TEST_MONGO_PORT: 27077
 

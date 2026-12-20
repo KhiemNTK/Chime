@@ -1,10 +1,18 @@
 # Chime backend
 
-- Run `npm ci` and `npm start` from `backend`. MongoDB must support transactions. Use a replica set or a sharded cluster.
+- Use Node.js 22 or later and MongoDB with transaction support. From `backend`, run `npm ci` and `npm run dev` for development. The watcher rebuilds TypeScript before restarting Node.
+- For deployment, run `npm ci` and `npm run build` in the build environment. Deploy `dist/` with `package.json`, `package-lock.json` and the production dependencies installed with `npm ci --omit=dev`. Start with `npm start` from the backend package directory. Keep this directory as the working directory for the server and scheduled commands.
 - Point liveness checks at `GET /health/live` and readiness checks at `GET /health/ready`. The ready endpoint checks the database with a bounded timeout. Allow at least 10 seconds for shutdown after `SIGTERM`.
 - Deploy the frontend and backend together for the Socket.IO `chat-ready` event and sequenced message history. Stop old backend writers before enabling the new versions so all new messages receive a sequence.
-- Run `npm test` for local tests. Set `CHIME_TEST_MONGO_PORT` to the port of a local MongoDB replica set to include transaction and pagination tests. CI starts an isolated replica set automatically.
-- Import backend source modules with `#app/` and omit the `.js` suffix. For example, use `#app/libs/db`. Node resolves the alias through `package.json` for the server, scripts, and tests.
+- Run `npm run type-check` for a compile-only check and `npm test` to build and test the emitted code. Set `CHIME_TEST_MONGO_PORT` to a local MongoDB replica-set port for integration coverage. CI starts an isolated replica set and tests its existing build with `npm run test:compiled`.
+- Use `#app/...` for backend application imports. TypeScript resolves those imports to source files and Node resolves them to the compiled paths in `package.json`. Relative imports between test modules use the emitted `.js` suffix.
+- For the migration and rollout checklist, see [TYPESCRIPT-MIGRATION.md](./TYPESCRIPT-MIGRATION.md).
+
+## Backend modules
+
+- Add feature code under `src/modules/<feature>`. Keep routes, controllers, services, Mongoose models and DTOs in the feature that owns them. A small module such as [feed](./src/modules/feed) handles its HTTP endpoints directly in the route file.
+- Place request schemas and response contracts in each feature's `dto/` directory, using the `*.dto.ts` suffix. Derive input types with `z.output` where services consume parsed data. See the [voice call history DTO](./src/modules/voice/dto/call-history.dto.ts).
+- Keep shared identifiers, pagination and HTTP errors in `src/shared`. Mount routes in `server.ts`, and import only the specific schema, service or handler a module needs.
 
 ## Running multiple backend instances
 
