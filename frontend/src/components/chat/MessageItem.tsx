@@ -5,6 +5,8 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import MessageAttachment from "./MessageAttachment";
 import MessageActions from "./MessageActions";
+import { Link } from "react-router";
+import { FileText } from "lucide-react";
 
 interface MessageItemProps {
   message: Message;
@@ -134,6 +136,11 @@ const MessageItem = ({
                       conversationId={message.conversationId}
                       messageId={message._id}
                     />
+                  )}
+                  {message.sharedPostId && (
+                    <Link className="flex items-center gap-2 rounded-md border bg-background/40 px-3 py-2 text-sm font-medium hover:bg-accent" to={`/feed/${message.sharedPostId}`}>
+                      <FileText className="size-4" /> Open shared post
+                    </Link>
                   )}
                   {message.editedAt && (
                     <span className="text-xs opacity-75">Edited</span>

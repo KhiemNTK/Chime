@@ -1,5 +1,6 @@
 import { NavUser } from "@/components/sidebar/nav-user";
-import { Sun, Moon } from "lucide-react";
+import { Sun, Moon, Rss } from "lucide-react";
+import { Link } from "react-router";
 import { Switch } from "@/components/ui/switch";
 import {
   Sidebar,
@@ -62,6 +63,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       </SidebarHeader>
       {/*Content*/}
       <SidebarContent className="beautiful-scrollbar">
+        <SidebarGroup>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild><Link to="/feed"><Rss /> <span>Friends feed</span></Link></SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
         {/* New Chat */}
         <SidebarGroup>
           <SidebarGroupContent>

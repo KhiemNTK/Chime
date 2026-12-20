@@ -118,10 +118,11 @@ export const chatService = {
     clientMessageId,
     attachmentId,
     replyToId,
-  }: PendingMessage) {
+    sharedPostId,
+  }: Pick<PendingMessage, "type" | "conversationId" | "content" | "clientMessageId" | "attachmentId" | "replyToId" | "sharedPostId">) {
     const res = await api.post<{ message: Message }>(
       `/messages/${type}`,
-      { conversationId, content, clientMessageId, attachmentId, replyToId },
+      { conversationId, content, clientMessageId, attachmentId, replyToId, sharedPostId },
       { timeout: 12_000 },
     );
     return { message: res.data.message, replayed: res.status === 200 };

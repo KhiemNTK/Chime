@@ -10,6 +10,7 @@ import { useSocketStore } from "@/stores/useSocketStore";
 import { lazy, Suspense, useEffect } from "react";
 
 const ModerationPage = lazy(() => import("@/pages/ModerationPage"));
+const FeedPage = lazy(() => import("@/pages/FeedPage"));
 
 function App() {
   const { isDark, setTheme } = useThemeStore();
@@ -41,6 +42,7 @@ function App() {
           {/*Protected routes}*/}
           <Route element={<ProtectedRoute />} >
             <Route path="/" element={<ChatAppPage />} />
+            <Route path="/feed/:postId?" element={<Suspense fallback={<p role="status" className="p-6">Loading feed…</p>}><FeedPage /></Suspense>} />
             <Route
               path="/moderation"
               element={

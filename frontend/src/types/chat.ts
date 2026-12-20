@@ -93,6 +93,7 @@ export interface Message {
   editedAt?: string;
   deletedAt?: string;
   replyTo?: MessageReply;
+  sharedPostId?: string;
   sender?: { _id: string; displayName: string | null; avatarUrl?: string | null };
   clientMessageId?: string;
   content: string | null;
@@ -120,6 +121,7 @@ export interface PendingMessage {
   senderId: string;
   content: string;
   replyToId?: string;
+  sharedPostId?: string;
   file?: File;
   uploadProgress?: number;
   attachmentId?: string;

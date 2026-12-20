@@ -38,12 +38,12 @@ export const compareMessages = (a: Message, b: Message) =>
   (a.sequence ?? 0) - (b.sequence ?? 0) || a._id.localeCompare(b._id);
 
 export const messagePreview = (message: Message) =>
-  message.deletedAt ? "Message deleted" : message.content || message.attachment?.name || "";
+  message.deletedAt ? "Message deleted" : message.content || message.attachment?.name || (message.sharedPostId ? "Shared a post" : "");
 
 export const applyMessageUpdates = (message: Message, updates: Record<string, Message>) => {
   const update = updates[message._id];
   const current = update && (update.revision ?? 0) > (message.revision ?? 0)
-    ? { ...message, ...update, attachment: update.attachment, imgUrl: update.imgUrl, replyTo: update.replyTo }
+    ? { ...message, ...update, attachment: update.attachment, imgUrl: update.imgUrl, replyTo: update.replyTo, sharedPostId: update.sharedPostId }
     : message;
   const reply = current.replyTo;
   const original = reply && updates[reply._id];
