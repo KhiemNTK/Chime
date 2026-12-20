@@ -1,20 +1,25 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "main": "src/server.js",
+  "main": "dist/src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "nodemon src/server.js",
-    "start": "node src/server.js",
-    "test": "node --test",
-    "attachments:cleanup": "node src/scripts/cleanupAttachmentUploads.js",
-    "moderation:role": "node src/scripts/setModerationRole.js",
-    "format": "prettier . --write",
-    "format:check": "prettier . --check",
-    "type-check": "tsc --noEmit --skipLibCheck"
+    "dev": "nodemon --watch src --watch tsconfig.json --ext ts,json --exec \"npm run build && npm start\"",
+    "build": "node tools/build.mjs",
+    "start": "node --enable-source-maps dist/src/server.js",
+    "test": "npm run build && npm run test:compiled",
+    "test:compiled": "node --enable-source-maps --test \"dist/test/*.test.js\"",
+    "attachments:cleanup": "node --enable-source-maps dist/src/scripts/cleanupAttachmentUploads.js",
+    "moderation:role": "node --enable-source-maps dist/src/scripts/setModerationRole.js",
+    "format": "prettier \"src/**/*.ts\" \"test/**/*.ts\" \"tools/*.mjs\" --write",
+    "format:check": "prettier \"src/**/*.ts\" \"test/**/*.ts\" \"tools/*.mjs\" --check",
+    "type-check": "tsc -p tsconfig.json --noEmit"
   },
   "type": "module",
   "imports": {
-    "#app/*": "./src/*.js"
+    "#app/*": "./dist/src/*.js"
   },
   "keywords": [],
   "author": "",
@@ -40,8 +45,17 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@types/bcrypt": "6.0.0",
+    "@types/cookie-parser": "1.4.10",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/node": "22.20.8",
+    "@types/swagger-ui-express": "4.1.8",
+    "@types/web-push": "3.6.4",
     "nodemon": "^3.1.10",
     "prettier": "^3.8.1",
-    "socket.io-client": "^4.8.4"
+    "socket.io-client": "^4.8.4",
+    "typescript": "5.9.3"
   }
 }
