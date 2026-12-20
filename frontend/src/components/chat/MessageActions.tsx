@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { isAxiosError } from "axios";
-import { Ellipsis, Pencil, Reply, Trash2 } from "lucide-react";
+import { Ellipsis, Flag, Pencil, Reply, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,6 +19,7 @@ import {
 import { chatService } from "@/services/chatService";
 import { useChatStore } from "@/stores/useChatStore";
 import type { Message } from "@/types/chat";
+import ReportMessageDialog from "./ReportMessageDialog";
 
 export default function MessageActions({
   message,
@@ -34,6 +35,7 @@ export default function MessageActions({
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [reportOpen, setReportOpen] = useState(false);
   const applyUpdate = useChatStore((state) => state.applyMessageUpdate);
 
   const begin = (type: "edit" | "delete") => {
@@ -98,9 +100,11 @@ export default function MessageActions({
                 </DropdownMenuItem>
               </>
             )}
+            {!message.isOwn && <DropdownMenuItem onSelect={() => setReportOpen(true)}><Flag /> Report message</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      {reportOpen && <ReportMessageDialog message={message} onClose={() => setReportOpen(false)} />}
       {action && (
         <Dialog
           open

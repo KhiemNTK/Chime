@@ -1,6 +1,7 @@
 import {
   Bell,
   ChevronsUpDown,
+  ShieldCheck,
   UserIcon
 } from "lucide-react"
 
@@ -28,6 +29,7 @@ import type { User } from "@/types/user";
 import Logout from "@/components/auth/logout";
 import { useState } from "react";
 import NotificationSettings from "./NotificationSettings";
+import { Link } from "react-router";
 
 export function NavUser({
   user,
@@ -87,6 +89,9 @@ export function NavUser({
                   <Bell className="text-muted-foreground dark:group-focus:text-accent-foreground!" />
                   Notifications
                 </DropdownMenuItem>
+                {user.role === "moderator" && <DropdownMenuItem asChild>
+                  <Link to="/moderation"><ShieldCheck /> Moderation</Link>
+                </DropdownMenuItem>}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem

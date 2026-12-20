@@ -7,7 +7,9 @@ import ProtectedRoute from "@/components/auth/ProtectedRoute";
 import { useThemeStore } from "@/stores/useThemeStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useSocketStore } from "@/stores/useSocketStore";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
+
+const ModerationPage = lazy(() => import("@/pages/ModerationPage"));
 
 function App() {
   const { isDark, setTheme } = useThemeStore();
@@ -16,7 +18,7 @@ function App() {
 
   useEffect(() => {
     setTheme(isDark);
-  }, [isDark]);
+  }, [isDark, setTheme]);
 
   useEffect(() => {
     if (accessToken) {
@@ -24,7 +26,7 @@ function App() {
     }
 
     return () => disconnectSocket();
-  }, [accessToken]);
+  }, [accessToken, connectSocket, disconnectSocket]);
 
   return (
     <>
@@ -39,6 +41,14 @@ function App() {
           {/*Protected routes}*/}
           <Route element={<ProtectedRoute />} >
             <Route path="/" element={<ChatAppPage />} />
+            <Route
+              path="/moderation"
+              element={
+                <Suspense fallback={<p role="status" className="p-6">Loading moderation…</p>}>
+                  <ModerationPage />
+                </Suspense>
+              }
+            />
           </Route>
         </Routes>
       </BrowserRouter>

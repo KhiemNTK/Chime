@@ -3,6 +3,7 @@ export interface User {
   username: string;
   displayName: string;
   email: string;
+  role?: "member" | "moderator";
   avatarUrl?: string;
   bio?: string;
   phoneNumber?: string;
