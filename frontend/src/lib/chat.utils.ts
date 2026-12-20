@@ -37,6 +37,26 @@ export const compareConversations = (a: Conversation, b: Conversation) =>
 export const compareMessages = (a: Message, b: Message) =>
   (a.sequence ?? 0) - (b.sequence ?? 0) || a._id.localeCompare(b._id);
 
+export const messagePreview = (message: Message) =>
+  message.deletedAt ? "Message deleted" : message.content || message.attachment?.name || "";
+
+export const applyMessageUpdates = (message: Message, updates: Record<string, Message>) => {
+  const update = updates[message._id];
+  const current = update && (update.revision ?? 0) > (message.revision ?? 0)
+    ? { ...message, ...update, attachment: update.attachment, imgUrl: update.imgUrl, replyTo: update.replyTo }
+    : message;
+  const reply = current.replyTo;
+  const original = reply && updates[reply._id];
+  if (!reply || !original || (original.revision ?? 0) <= (reply.revision ?? 0)) return current;
+  return {
+    ...current,
+    replyTo: {
+      ...reply, preview: messagePreview(original).slice(0, 160),
+      revision: original.revision, deletedAt: original.deletedAt,
+    },
+  };
+};
+
 export const getMessageSyncAnchor = (page?: ChatState["messages"][string]) => {
   if (!page || page.nextCursor === undefined) return undefined;
   let previous: Message | undefined;
@@ -56,8 +76,13 @@ export const appendMessage = (
   const current = messagesState[convoId];
   const items = current?.items ?? [];
   
-  if (items.some((m) => m._id === message._id)) {
-    return messagesState;
+  const index = items.findIndex(({ _id }) => _id === message._id);
+  if (current && index !== -1) {
+    const previous = items[index];
+    if ((message.revision ?? 0) <= (previous.revision ?? 0)) return messagesState;
+    const updated = [...items];
+    updated[index] = applyMessageUpdates(previous, { [message._id]: message });
+    return { ...messagesState, [convoId]: { ...current, items: updated } };
   }
 
   const merged = [...items, message];
@@ -100,7 +125,8 @@ export const buildLastMessagePatch = (
 ): Pick<Conversation, "lastMessage" | "lastMessageAt" | "messageSequence" | "seenBy"> => ({
   lastMessage: {
     _id: savedMessage._id,
-    content: savedMessage.content || savedMessage.attachment?.name || "",
+    content: messagePreview(savedMessage),
+    revision: savedMessage.revision,
     createdAt: savedMessage.createdAt,
     sender: { _id: userId, displayName, avatarUrl },
   },

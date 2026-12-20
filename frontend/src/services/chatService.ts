@@ -117,12 +117,22 @@ export const chatService = {
     content,
     clientMessageId,
     attachmentId,
+    replyToId,
   }: PendingMessage) {
     const res = await api.post<{ message: Message }>(
       `/messages/${type}`,
-      { conversationId, content, clientMessageId, attachmentId },
+      { conversationId, content, clientMessageId, attachmentId, replyToId },
       { timeout: 12_000 },
     );
     return { message: res.data.message, replayed: res.status === 200 };
+  },
+
+  async updateMessage(message: Message, content?: string) {
+    const path = `/conversations/${message.conversationId}/messages/${message._id}`;
+    const revision = message.revision ?? 0;
+    const response = content === undefined
+      ? await api.delete<{ message: Message }>(path, { data: { revision } })
+      : await api.patch<{ message: Message }>(path, { content, revision });
+    return response.data.message;
   },
 };

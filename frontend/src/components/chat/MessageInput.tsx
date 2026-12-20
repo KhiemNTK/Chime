@@ -1,6 +1,7 @@
-import type { Conversation } from "@/types/chat";
+import type { Conversation, Message } from "@/types/chat";
 import { Paperclip, Send, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { messagePreview } from "@/lib/chat.utils";
 import { useChatStore } from "@/stores/useChatStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,25 +20,66 @@ const attachmentExtensions = [
   "zip",
 ];
 
-const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
+const MessageInput = ({
+  selectedConvo,
+  replyingTo,
+  onClearReply,
+}: {
+  selectedConvo: Conversation;
+  replyingTo?: Message;
+  onClearReply: () => void;
+}) => {
   const queueMessage = useChatStore((state) => state.queueMessage);
   const [value, setValue] = useState("");
   const [file, setFile] = useState<File>();
   const [fileError, setFileError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const messageInput = useRef<HTMLInputElement>(null);
+  const replyId = replyingTo?._id;
+
+  useEffect(() => {
+    if (replyId) messageInput.current?.focus();
+  }, [replyId]);
 
   return (
     <form
       className="space-y-2 bg-background p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!value.trim() && !file) return;
-        queueMessage(selectedConvo, value, file);
+        if ((!value.trim() && !file) || replyingTo?.deletedAt) return;
+        queueMessage(selectedConvo, value, file, replyId);
         setValue("");
         setFile(undefined);
         setFileError("");
+        onClearReply();
       }}
     >
+      {replyingTo && (
+        <div className="flex items-center justify-between gap-2 rounded-md border-l-2 border-primary bg-muted px-2 py-1">
+          <div className="min-w-0">
+            <p className="text-xs font-medium">
+              Replying to{" "}
+              {selectedConvo.participants.find(
+                ({ _id }) => _id === replyingTo.senderId,
+              )?.displayName ||
+                replyingTo.sender?.displayName ||
+                "a message"}
+            </p>
+            <p className="truncate text-sm text-muted-foreground">
+              {messagePreview(replyingTo)}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Cancel reply"
+            onClick={onClearReply}
+          >
+            <X />
+          </Button>
+        </div>
+      )}
       {file && (
         <div className="flex w-fit max-w-full items-center gap-2 rounded-md bg-muted px-2 text-sm">
           <span className="truncate">{file.name}</span>
@@ -97,6 +139,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
         </Button>
         <div className="relative min-w-0 flex-1">
           <Input
+            ref={messageInput}
             aria-label="Message"
             value={value}
             onChange={(event) => setValue(event.target.value)}
@@ -124,7 +167,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
           type="submit"
           aria-label="Send message"
           className="bg-gradient-chat"
-          disabled={!value.trim() && !file}
+          disabled={(!value.trim() && !file) || !!replyingTo?.deletedAt}
         >
           <Send className="size-4" />
         </Button>

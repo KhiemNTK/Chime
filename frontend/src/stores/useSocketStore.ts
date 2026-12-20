@@ -84,6 +84,10 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       useChatStore.getState().applyReadReceipt(receipt);
     });
 
+    socket.on("message-updated", ({ message }: { message: Message }) => {
+      useChatStore.getState().applyMessageUpdate(message);
+    });
+
     socket.on("conversation-created", ({ conversationId }: { conversationId: string }) => {
       const { conversations, fetchConversation } = useChatStore.getState();
       if (!conversations.some(({ _id }) => _id === conversationId)) {

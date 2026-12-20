@@ -31,6 +31,7 @@ export interface GroupChange {
 
 export interface LastMessage {
   _id: string;
+  revision?: number;
   content: string;
   createdAt: string;
   sender: {
@@ -74,11 +75,23 @@ export interface MessageAttachment {
   size: number;
 }
 
+export interface MessageReply {
+  _id: string;
+  senderId: string;
+  preview: string;
+  deletedAt?: string;
+  revision?: number;
+}
+
 export interface Message {
   _id: string;
   conversationId: string;
   senderId: string;
   sequence?: number;
+  revision?: number;
+  editedAt?: string;
+  deletedAt?: string;
+  replyTo?: MessageReply;
   sender?: { _id: string; displayName: string | null; avatarUrl?: string | null };
   clientMessageId?: string;
   content: string | null;
@@ -105,6 +118,7 @@ export interface PendingMessage {
   type: Conversation["type"];
   senderId: string;
   content: string;
+  replyToId?: string;
   file?: File;
   uploadProgress?: number;
   attachmentId?: string;

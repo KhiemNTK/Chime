@@ -43,6 +43,7 @@ export interface ChatState {
   >;
   activeConversationId: string | null;
   outgoingMessages: Record<string, PendingMessage>;
+  messageUpdates: Record<string, Message>;
   convoLoading: boolean;
   nextConversationCursor: string | null;
   conversationPageLoading: boolean;
@@ -61,10 +62,11 @@ export interface ChatState {
   syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
   applyReadReceipt: (receipt: ReadReceipt) => void;
-  queueMessage: (conversation: Conversation, content: string, file?: File) => void;
+  queueMessage: (conversation: Conversation, content: string, file?: File, replyToId?: string) => void;
   retryMessage: (clientMessageId: string) => void;
   dismissFailedMessage: (clientMessageId: string) => void;
   addMessage: (message: Message) => Promise<void>;
+  applyMessageUpdate: (message: Message) => void;
   updateConversation: (conversation: Partial<Conversation>) => void;
 }
 

@@ -3,22 +3,29 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/useAuthStore";
-import type { Conversation, MessageContext } from "@/types/chat";
+import { useChatStore } from "@/stores/useChatStore";
+import { applyMessageUpdates } from "@/lib/chat.utils";
+import type { Conversation, Message, MessageContext } from "@/types/chat";
 import MessageItem from "./MessageItem";
 
 export default function MessageContextView({
   conversation,
   context,
   onBack,
+  onReply,
+  onOpenContext,
 }: {
   conversation: Conversation;
   context: MessageContext;
   onBack: () => void;
+  onReply: (message: Message) => void;
+  onOpenContext: (messageId: string) => void;
 }) {
   const userId = useAuthStore((state) => state.user?._id);
   const anchor = useRef<HTMLDivElement>(null);
+  const updates = useChatStore((state) => state.messageUpdates);
   const messages = context.messages.map((message) => ({
-    ...message,
+    ...applyMessageUpdates(message, updates),
     isOwn: message.senderId === userId,
   }));
   const newestFirst = [...messages].reverse();
@@ -64,6 +71,8 @@ export default function MessageContextView({
                 index={messages.length - 1 - index}
                 messages={newestFirst}
                 selectedConvo={conversation}
+                onReply={onReply}
+                onOpenContext={onOpenContext}
               />
             </div>
           );

@@ -5,7 +5,7 @@ import type { Conversation, Message, PendingMessage } from "@/types/chat";
 import { isAxiosError } from "axios";
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import { appendMessage, clearConfirmedMessages, compareConversations, compareMessages, deduplicateDirectConversations, filterValidConversations, getMessageSyncAnchor, updateMessageState } from "@/lib/chat.utils";
+import { applyMessageUpdates, appendMessage, clearConfirmedMessages, compareConversations, compareMessages, deduplicateDirectConversations, filterValidConversations, getMessageSyncAnchor, messagePreview, updateMessageState } from "@/lib/chat.utils";
 
 let conversationRequest: Promise<void> | undefined;
 let refreshQueued = false;
@@ -58,7 +58,7 @@ const transmit = async (pending: PendingMessage): Promise<void> => {
     if (useAuthStore.getState().user?._id !== user._id) return;
     useChatStore.setState((state) =>
       state.outgoingMessages[pending.clientMessageId]
-        ? updateMessageState(state, message, message.conversationId, user)
+        ? updateMessageState(state, applyMessageUpdates(message, state.messageUpdates), message.conversationId, user)
         : state,
     );
     if (replayed) void useChatStore.getState().fetchConversation(message.conversationId);
@@ -89,6 +89,7 @@ export const useChatStore = create<ChatState>()(
       messages: {},
       activeConversationId: null,
       outgoingMessages: {},
+      messageUpdates: {},
       convoLoading: false,
       nextConversationCursor: null,
       conversationPageLoading: false,
@@ -128,6 +129,7 @@ export const useChatStore = create<ChatState>()(
           messages: {},
           activeConversationId: null,
           outgoingMessages: {},
+          messageUpdates: {},
           convoLoading: false,
           nextConversationCursor: null,
           conversationPageLoading: false,
@@ -245,6 +247,9 @@ export const useChatStore = create<ChatState>()(
             outgoingMessages: Object.fromEntries(Object.entries(state.outgoingMessages).filter(
               ([, message]) => message.conversationId !== conversationId,
             )),
+            messageUpdates: Object.fromEntries(Object.entries(state.messageUpdates).filter(
+              ([, message]) => message.conversationId !== conversationId,
+            )),
             activeConversationId: isActive ? null : state.activeConversationId,
             messageLoading: isActive ? false : state.messageLoading,
           };
@@ -309,18 +314,18 @@ export const useChatStore = create<ChatState>()(
           set((state) => {
             const current = state.messages[activeConversationId];
             const byId = new Map<string, Message>(fetched.map((message) => [message._id, {
-              ...message,
+              ...applyMessageUpdates(message, state.messageUpdates),
               isOwn: message.senderId === userId,
             }]));
             const newestFetched = fetched.reduce<Message | undefined>((newest, message) =>
               !newest || compareMessages(message, newest) > 0 ? message : newest, undefined);
             for (const message of current?.items ?? []) {
-              if (reachedCache || byId.has(message._id) || !newestFetched || compareMessages(message, newestFetched) > 0) {
-                byId.set(message._id, message);
+              if (!byId.has(message._id) && (!newestFetched || compareMessages(message, newestFetched) > 0)) {
+                byId.set(message._id, applyMessageUpdates(message, state.messageUpdates));
               }
             }
 
-            const nextCursor = reachedCache ? current?.nextCursor : cursor;
+            const nextCursor = cursor;
             return {
               outgoingMessages: clearConfirmedMessages(state.outgoingMessages, fetched),
               messages: {
@@ -375,7 +380,8 @@ export const useChatStore = create<ChatState>()(
 
             // Deduplicate to prevent double-appending in React Strict Mode
             const currentIds = new Set(prev.map(({ _id }) => _id));
-            const newMessages = processed.filter(({ _id }) => !currentIds.has(_id));
+            const newMessages = processed.filter(({ _id }) => !currentIds.has(_id))
+              .map((message) => applyMessageUpdates(message, state.messageUpdates));
 
             const merged =
               prev.length > 0 ? [...newMessages, ...prev].sort(compareMessages) : newMessages;
@@ -430,7 +436,7 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      queueMessage: (conversation, value, file) => {
+      queueMessage: (conversation, value, file, replyToId) => {
         const { user } = useAuthStore.getState();
         const content = value.trim();
         if (!user || (!content && !file) || content.length > 2000) return;
@@ -441,6 +447,7 @@ export const useChatStore = create<ChatState>()(
           type: conversation.type,
           senderId: user._id,
           content,
+          replyToId,
           file,
           status: "sending",
         };
@@ -493,10 +500,39 @@ export const useChatStore = create<ChatState>()(
 
         const receivedMessage = { ...message, isOwn: message.senderId === user?._id };
         set((state) => {
-          const updated = appendMessage(state.messages, convoId, receivedMessage);
+          const updated = appendMessage(state.messages, convoId, applyMessageUpdates(receivedMessage, state.messageUpdates));
           const outgoingMessages = clearConfirmedMessages(state.outgoingMessages, [receivedMessage]);
           if (updated === state.messages && outgoingMessages === state.outgoingMessages) return state;
           return { messages: updated, outgoingMessages };
+        });
+      },
+
+      applyMessageUpdate: (message) => {
+        const revision = message.revision ?? 0;
+        set((state) => {
+          if (!hasGroupAccess(message.conversationId, state.conversations) ||
+              revision <= (state.messageUpdates[message._id]?.revision ?? 0)) return state;
+          const messageUpdates = { ...state.messageUpdates };
+          delete messageUpdates[message._id];
+          messageUpdates[message._id] = message;
+          const ids = Object.keys(messageUpdates);
+          if (ids.length > 200) delete messageUpdates[ids[0]];
+          const page = state.messages[message.conversationId];
+          return {
+            messageUpdates,
+            messages: page ? {
+              ...state.messages,
+              [message.conversationId]: {
+                ...page, items: page.items.map((item) => applyMessageUpdates(item, messageUpdates)),
+              },
+            } : state.messages,
+            conversations: state.conversations.map((conversation) => {
+              const lastMessage = conversation.lastMessage;
+              if (conversation._id !== message.conversationId || lastMessage?._id !== message._id ||
+                  (lastMessage.revision ?? 0) >= revision) return conversation;
+              return { ...conversation, lastMessage: { ...lastMessage, revision, content: messagePreview(message) } };
+            }),
+          };
         });
       },
 

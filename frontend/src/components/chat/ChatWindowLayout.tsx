@@ -5,10 +5,14 @@ import { SidebarInset } from "@/components/ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
 import ChatWindowBody from "./ChatWindowBody";
 import MessageInput from "./MessageInput";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import ChatWindowSkeleton from "@/components/skeleton/ChatWindowSkeleton";
 import MessageContextView from "./MessageContextView";
-import type { Conversation, MessageContext } from "@/types/chat";
+import { chatService } from "@/services/chatService";
+import { useSocketStore } from "@/stores/useSocketStore";
+import { applyMessageUpdates } from "@/lib/chat.utils";
+import type { Conversation, Message, MessageContext } from "@/types/chat";
 
 const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
   const messagePage = useChatStore((state) => state.messages[conversation._id]);
@@ -16,6 +20,53 @@ const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
   const markAsSeen = useChatStore((state) => state.markAsSeen);
   const userId = useAuthStore((state) => state.user?._id);
   const [context, setContext] = useState<MessageContext | null>(null);
+  const [reply, setReply] = useState<Message>();
+  const socket = useSocketStore((state) => state.socket);
+  const updates = useChatStore((state) => state.messageUpdates);
+  const contextRequest = useRef<AbortController>(null);
+  const contextId = context?.anchorId;
+  const currentReply = reply && (messagePage?.items.find(({ _id }) => _id === reply._id) ?? reply);
+
+  const closeContext = () => {
+    contextRequest.current?.abort();
+    setContext(null);
+  };
+  const startReply = (message: Message) => {
+    closeContext();
+    setReply(message);
+  };
+
+  const openContext = useCallback(
+    async (messageId: string) => {
+      contextRequest.current?.abort();
+      const request = new AbortController();
+      contextRequest.current = request;
+      try {
+        const result = await chatService.fetchMessageContext(
+          conversation._id,
+          messageId,
+          request.signal,
+        );
+        if (!request.signal.aborted) setContext(result);
+      } catch {
+        if (!request.signal.aborted)
+          toast.error("Couldn't open the original message.");
+      }
+    },
+    [conversation._id],
+  );
+
+  useEffect(() => () => contextRequest.current?.abort(), []);
+  useEffect(() => {
+    if (!socket || !contextId) return;
+    const refresh = () => {
+      void openContext(contextId);
+    };
+    socket.on("chat-ready", refresh);
+    return () => {
+      socket.off("chat-ready", refresh);
+    };
+  }, [contextId, openContext, socket]);
 
   const lastMessage = messagePage?.items.at(-1);
   const unreadCount = userId ? (conversation.unreadCounts?.[userId] ?? 0) : 0;
@@ -45,7 +96,13 @@ const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
   return (
     <SidebarInset className="flex flex-col h-full flex-1 overflow-hidden rounded-sm shadow-md">
       {/* Header */}
-      <ChatWindowHeader chat={conversation} onShowContext={setContext} />
+      <ChatWindowHeader
+        chat={conversation}
+        onShowContext={(result) => {
+          contextRequest.current?.abort();
+          setContext(result);
+        }}
+      />
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto bg-primary-foreground">
@@ -53,16 +110,22 @@ const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
           <MessageContextView
             conversation={conversation}
             context={context}
-            onBack={() => setContext(null)}
+            onBack={closeContext}
+            onReply={startReply}
+            onOpenContext={openContext}
           />
         ) : (
-          <ChatWindowBody />
+          <ChatWindowBody onReply={startReply} onOpenContext={openContext} />
         )}
       </div>
 
       {/* Footer */}
       <div hidden={!!context}>
-        <MessageInput selectedConvo={conversation} />
+        <MessageInput
+          selectedConvo={conversation}
+          replyingTo={currentReply && applyMessageUpdates(currentReply, updates)}
+          onClearReply={() => setReply(undefined)}
+        />
       </div>
     </SidebarInset>
   );

@@ -4,6 +4,7 @@ import UserAvatar from "./UserAvatar";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import MessageAttachment from "./MessageAttachment";
+import MessageActions from "./MessageActions";
 
 interface MessageItemProps {
   message: Message;
@@ -11,6 +12,8 @@ interface MessageItemProps {
   messages: Message[];
   selectedConvo: Conversation;
   lastMessageStatus?: "delivered" | "seen";
+  onReply: (message: Message) => void;
+  onOpenContext: (messageId: string) => void;
 }
 
 const MessageItem = ({
@@ -19,6 +22,8 @@ const MessageItem = ({
   messages,
   selectedConvo,
   lastMessageStatus,
+  onReply,
+  onOpenContext,
 }: MessageItemProps) => {
   // messages is ordered newest at index 0, oldest at the end.
   const prev = index + 1 < messages.length ? messages[index + 1] : undefined; // older message
@@ -26,21 +31,21 @@ const MessageItem = ({
 
   const isShowTime =
     !prev ||
-    new Date(message.createdAt).getTime() -
-      new Date(prev.createdAt).getTime() >
+    new Date(message.createdAt).getTime() - new Date(prev.createdAt).getTime() >
       300000; // 5 minutes
 
   const nextIsShowTime =
     !!next &&
-    new Date(next.createdAt).getTime() -
-      new Date(message.createdAt).getTime() >
+    new Date(next.createdAt).getTime() - new Date(message.createdAt).getTime() >
       300000;
 
-  const isGroupBreak = !next || next.senderId !== message.senderId || nextIsShowTime;
+  const isGroupBreak =
+    !next || next.senderId !== message.senderId || nextIsShowTime;
 
   const participant = selectedConvo.participants.find(
-    (p: Participant) => p._id.toString() === message.senderId.toString()
+    (p: Participant) => p._id.toString() === message.senderId.toString(),
   );
+  const reply = message.replyTo;
 
   return (
     <div className="flex flex-col w-full">
@@ -54,7 +59,7 @@ const MessageItem = ({
       <div
         className={cn(
           "flex gap-2 message-bounce mt-1",
-          message.isOwn ? "justify-end" : "justify-start"
+          message.isOwn ? "justify-end" : "justify-start",
         )}
       >
         {/* avatar */}
@@ -63,8 +68,16 @@ const MessageItem = ({
             {isGroupBreak && (
               <UserAvatar
                 type="chat"
-                name={participant?.displayName || message.sender?.displayName || "Unknown sender"}
-                avatarUrl={participant?.avatarUrl ?? message.sender?.avatarUrl ?? undefined}
+                name={
+                  participant?.displayName ||
+                  message.sender?.displayName ||
+                  "Unknown sender"
+                }
+                avatarUrl={
+                  participant?.avatarUrl ??
+                  message.sender?.avatarUrl ??
+                  undefined
+                }
               />
             )}
           </div>
@@ -74,39 +87,82 @@ const MessageItem = ({
         <div
           className={cn(
             "max-w-xs lg:max-w-md space-y-1 flex flex-col",
-            message.isOwn ? "items-end" : "items-start"
+            message.isOwn ? "items-end" : "items-start",
           )}
         >
-          <Card
-            className={cn(
-              "p-3",
-              message.isOwn ? "chat-bubble-sent border-0" : "chat-bubble-received"
+          <div className="flex max-w-full items-center gap-1">
+            {message.isOwn && (
+              <MessageActions message={message} onReply={onReply} />
             )}
-          >
-            {message.content && <p className="text-sm leading-relaxed wrap-break-words">{message.content}</p>}
-            {message.attachment && (
-              <MessageAttachment
-                attachment={message.attachment}
-                conversationId={message.conversationId}
-                messageId={message._id}
-              />
-            )}
-          </Card>
-
-          {/* seen/ delivered */}
-          {lastMessageStatus && message.isOwn && message._id === selectedConvo.lastMessage?._id && (
-            <Badge
-              variant="outline"
+            <Card
               className={cn(
-                "text-xs px-1.5 py-0.5 h-4 border-0",
-                lastMessageStatus === "seen"
-                  ? "bg-primary/20 text-primary"
-                  : "bg-muted text-muted-foreground"
+                "min-w-0 gap-2 p-3",
+                message.isOwn
+                  ? "chat-bubble-sent border-0"
+                  : "chat-bubble-received",
               )}
             >
-              {lastMessageStatus === "seen" ? "Seen" : "Sent"}
-            </Badge>
-          )}
+              {message.deletedAt ? (
+                <p className="text-sm italic opacity-75">Message deleted</p>
+              ) : (
+                <>
+                  {reply && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenContext(reply._id)}
+                      aria-label="Open original message"
+                      className="min-w-0 rounded border-l-2 border-primary bg-background/40 px-2 py-1 text-left"
+                    >
+                      <span className="block text-xs font-medium">
+                        {selectedConvo.participants.find(
+                          ({ _id }) => _id === reply.senderId,
+                        )?.displayName || "Original message"}
+                      </span>
+                      <span className="line-clamp-2 wrap-break-words text-xs">
+                        {reply.preview}
+                      </span>
+                    </button>
+                  )}
+                  {message.content && (
+                    <p className="text-sm leading-relaxed wrap-break-words">
+                      {message.content}
+                    </p>
+                  )}
+                  {message.attachment && (
+                    <MessageAttachment
+                      attachment={message.attachment}
+                      conversationId={message.conversationId}
+                      messageId={message._id}
+                    />
+                  )}
+                  {message.editedAt && (
+                    <span className="text-xs opacity-75">Edited</span>
+                  )}
+                </>
+              )}
+            </Card>
+            {!message.isOwn && (
+              <MessageActions message={message} onReply={onReply} />
+            )}
+          </div>
+
+          {/* seen/ delivered */}
+          {lastMessageStatus &&
+            message.isOwn &&
+            !message.deletedAt &&
+            message._id === selectedConvo.lastMessage?._id && (
+              <Badge
+                variant="outline"
+                className={cn(
+                  "text-xs px-1.5 py-0.5 h-4 border-0",
+                  lastMessageStatus === "seen"
+                    ? "bg-primary/20 text-primary"
+                    : "bg-muted text-muted-foreground",
+                )}
+              >
+                {lastMessageStatus === "seen" ? "Seen" : "Sent"}
+              </Badge>
+            )}
         </div>
       </div>
     </div>

@@ -4,8 +4,12 @@ import MessageItem from "./MessageItem";
 import { useLayoutEffect, useRef } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
 import { Button } from "@/components/ui/button";
+import type { Message } from "@/types/chat";
 
-const ChatWindowBody = () => {
+const ChatWindowBody = ({ onReply, onOpenContext }: {
+  onReply: (message: Message) => void;
+  onOpenContext: (messageId: string) => void;
+}) => {
   const {
     activeConversationId,
     conversations,
@@ -151,6 +155,8 @@ const ChatWindowBody = () => {
               messages={reversedMessages}
               selectedConvo={selectedConvo}
               lastMessageStatus={lastMessageStatus}
+              onReply={onReply}
+              onOpenContext={onOpenContext}
             />
           ))}
         </InfiniteScroll>
