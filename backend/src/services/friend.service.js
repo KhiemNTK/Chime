@@ -18,6 +18,26 @@ const pendingRequests = ({ userA, userB }) => ({
   ],
 });
 
+export const findNonFriendIds = async (userId, memberIds, session = null) => {
+  const friendships = await Friend.find({
+    status: 'accepted',
+    $or: [
+      { userA: userId, userB: { $in: memberIds } },
+      { userB: userId, userA: { $in: memberIds } },
+    ],
+  })
+    .select('userA userB -_id')
+    .session(session)
+    .lean();
+  const ownId = String(userId);
+  const friends = new Set(
+    friendships.map(({ userA, userB }) =>
+      String(userA) === ownId ? String(userB) : String(userA),
+    ),
+  );
+  return memberIds.filter((id) => !friends.has(id));
+};
+
 const transact = async (operation) => {
   try {
     return await mongoose.connection.transaction(operation);

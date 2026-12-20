@@ -35,6 +35,8 @@ const groupSchema = new Schema(
   {
     name: { ...requiredString, trim: true },
     createdBy: userRef,
+    ownerId: userRef,
+    revision: { type: Number, default: 0 },
     createdAt: {
       type: Date,
       default: Date.now,

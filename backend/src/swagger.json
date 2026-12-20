@@ -403,6 +403,36 @@
         }
       }
     },
+    "/conversations/{conversationId}/group": {
+      "patch": {
+        "summary": "Manage a group or leave it",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  { "type": "object", "required": ["action", "name"], "properties": { "action": { "type": "string", "enum": ["rename"] }, "name": { "type": "string", "minLength": 1, "maxLength": 100 } } },
+                  { "type": "object", "required": ["action", "memberIds"], "properties": { "action": { "type": "string", "enum": ["add-members"] }, "memberIds": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "type": "string" } } } },
+                  { "type": "object", "required": ["action", "memberId"], "properties": { "action": { "type": "string", "enum": ["remove-member", "transfer-owner"] }, "memberId": { "type": "string" } } },
+                  { "type": "object", "required": ["action"], "properties": { "action": { "type": "string", "enum": ["leave"] } } }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Group revision, conversation ID, and whether the caller left" },
+          "403": { "description": "Group ownership or friendship required" },
+          "404": { "description": "Group or member not found" },
+          "409": { "description": "Transfer ownership before leaving, or choose a different member to remove" }
+        }
+      }
+    },
     "/conversations/{conversationId}/seen": {
       "patch": {
         "summary": "Mark the latest displayed message as seen",

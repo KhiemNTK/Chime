@@ -6,7 +6,7 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { sendGroupMessage } from '../src/controllers/messageController.js';
-import { createConversation } from '../src/controllers/conversationController.js';
+import { createConversation, manageGroup } from '../src/controllers/conversationController.js';
 import { io } from '../src/socket/index.js';
 import { connectDB } from '../src/libs/db.js';
 import Conversation from '../src/models/Conversation.js';
@@ -19,6 +19,7 @@ import { refreshTokenService, signOutService } from '../src/services/auth.servic
 import {
   getConversationsService,
   getConversationService,
+  getMessagesService,
 } from '../src/services/conversation.service.js';
 import { getConversationsQuerySchema } from '../src/validations/conversation.validation.js';
 import { checkGroupFriendship } from '../src/middlewares/friendMiddleware.js';
@@ -392,6 +393,128 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
     assert.equal(await Message.countDocuments({ conversationId: group._id }), 2);
     assert.equal(emit.mock.callCount(), 2);
   });
+
+  await t.test(
+    'legacy groups enforce ownership and revoke delivery and history after removal',
+    async (caseTest) => {
+      const [owner, member, remaining, guest, stranger] = await User.create(
+        ['owner', 'member', 'remaining', 'guest', 'stranger'].map((name) => ({
+          username: `group-${name}`,
+          email: `group-${name}@example.test`,
+          displayName: name,
+          hashedPassword: 'fixture-hash',
+        })),
+      );
+      await Friend.create({
+        userA: owner._id,
+        userB: guest._id,
+        requester: owner._id,
+        status: 'accepted',
+      });
+      const group = await Conversation.create({
+        type: 'group',
+        group: { name: 'Old group', createdBy: owner._id },
+        participants: [owner, member, remaining].map(({ _id }) => ({ userId: _id })),
+        unreadCounts: { [member._id]: 2 },
+        seenBy: [member._id],
+      });
+      const id = String(group._id);
+      const events = [];
+      caseTest.mock.method(io, 'to', (rooms) => ({
+        emit(event, payload) {
+          events.push({ rooms, event, payload });
+        },
+      }));
+      const manage = (user, body) =>
+        manageGroup(
+          { user, params: { conversationId: id }, body },
+          {
+            status(code) {
+              assert.equal(code, 200);
+              return this;
+            },
+            json(result) {
+              return result;
+            },
+          },
+        );
+      const send = (user) =>
+        sendGroupMessage(
+          { user, body: { conversationId: id, content: 'Current members only' } },
+          {
+            status(code) {
+              assert.equal(code, 201);
+              return this;
+            },
+            json(result) {
+              return result;
+            },
+          },
+        );
+
+      const legacy = await getConversationService(owner._id, id);
+      assert.ok(legacy.group.ownerId.equals(owner._id));
+      await assert.rejects(manage(member, { action: 'rename', name: 'Not allowed' }), {
+        status: 403,
+      });
+      await assert.rejects(manage(stranger, { action: 'leave' }), { status: 404 });
+      await assert.rejects(
+        manage(owner, { action: 'add-members', memberIds: [String(stranger._id)] }),
+        { status: 403 },
+      );
+      await assert.rejects(manage(owner, { action: 'leave' }), { status: 409 });
+      await assert.rejects(
+        manage(owner, { action: 'remove-member', memberId: String(owner._id) }),
+        { status: 409 },
+      );
+      assert.equal(events.length, 0);
+
+      const renamed = await manage(owner, { action: 'rename', name: 'New group' });
+      const added = await manage(owner, {
+        action: 'add-members',
+        memberIds: [String(guest._id), String(guest._id)],
+      });
+      assert.ok(added.revision > renamed.revision);
+      assert.equal((await getConversationService(guest._id, id)).participants.length, 4);
+      const removed = await manage(owner, {
+        action: 'remove-member',
+        memberId: String(member._id),
+      });
+      assert.ok(removed.revision > added.revision);
+      assert.deepEqual(events.at(-1), {
+        rooms: `user:${member._id}`,
+        event: 'group-access-revoked',
+        payload: { conversationId: id, revision: removed.revision },
+      });
+      const updated = await Conversation.findById(id);
+      assert.equal(updated.unreadCounts.has(String(member._id)), false);
+      assert.equal(
+        updated.seenBy.some((id) => id.equals(member._id)),
+        false,
+      );
+      await assert.rejects(getConversationService(member._id, id), { status: 404 });
+      await assert.rejects(getMessagesService(id, 10, undefined, member._id), { status: 403 });
+      await assert.rejects(send(member), { status: 404 });
+      await send(owner);
+      assert.equal(events.at(-1).event, 'new-message');
+      assert.equal(events.at(-1).rooms.includes(`user:${member._id}`), false);
+
+      await manage(owner, { action: 'transfer-owner', memberId: String(remaining._id) });
+      assert.ok(
+        (await getConversationService(remaining._id, id)).group.ownerId.equals(remaining._id),
+      );
+      await assert.rejects(manage(owner, { action: 'rename', name: 'Former owner' }), {
+        status: 403,
+      });
+      assert.equal((await manage(owner, { action: 'leave' })).left, true);
+      await manage(guest, { action: 'leave' });
+      const page = await getConversationsService(remaining._id, 10);
+      assert.ok(page.conversations.some((item) => item._id.equals(group._id)));
+      await manage(remaining, { action: 'leave' });
+      assert.equal((await Conversation.findById(id)).participants.length, 0);
+      assert.equal(await Message.countDocuments({ conversationId: id }), 1);
+    },
+  );
 
   await t.test('existing refresh tokens migrate once without invalidating the cookie', async () => {
     process.env.ACCESS_TOKEN_SECRET = 'test-only-signing-key';

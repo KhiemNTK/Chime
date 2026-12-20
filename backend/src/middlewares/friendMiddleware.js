@@ -1,5 +1,5 @@
-import Friend from '../models/Friend.js';
 import { HttpError } from '../services/auth.service.js';
+import { findNonFriendIds } from '../services/friend.service.js';
 import { MAX_GROUP_PARTICIPANTS } from '../validations/conversation.validation.js';
 
 export const checkGroupFriendship = async (req, res, next) => {
@@ -13,21 +13,7 @@ export const checkGroupFriendship = async (req, res, next) => {
     throw new HttpError(400, `Group cannot exceed ${MAX_GROUP_PARTICIPANTS} participants`);
   }
 
-  const friendships = await Friend.find({
-    status: 'accepted',
-    $or: [
-      { userA: userId, userB: { $in: memberIds } },
-      { userB: userId, userA: { $in: memberIds } },
-    ],
-  })
-    .select('userA userB -_id')
-    .lean();
-  const friends = new Set(
-    friendships.map(({ userA, userB }) =>
-      userA.toString() === userId ? userB.toString() : userA.toString(),
-    ),
-  );
-  const notFriends = memberIds.filter((id) => !friends.has(id));
+  const notFriends = await findNonFriendIds(userId, memberIds);
 
   if (notFriends.length > 0) {
     return res

@@ -40,6 +40,7 @@ export const createConversationService = async (userId, data) => {
       group: {
         name,
         createdBy: userId,
+        ownerId: userId,
       },
       lastMessageAt: new Date(),
     });
@@ -72,6 +73,12 @@ export const formatSidebarConversation = ({ directPairKey, ...conversation }) =>
 
   return {
     ...conversation,
+    ...(conversation.group && {
+      group: {
+        ...conversation.group,
+        ownerId: conversation.group.ownerId ?? conversation.group.createdBy,
+      },
+    }),
     ...(conversation.type === 'direct' && { isPrimaryDirect: !!directPairKey }),
     lastMessage: lastMessage
       ? formatLastMessage({ ...lastMessage, senderId: sender ?? lastMessage.senderId })
@@ -82,7 +89,10 @@ export const formatSidebarConversation = ({ directPairKey, ...conversation }) =>
 };
 
 export const getConversationsService = async (userId, limit, cursor) => {
-  const filter = { 'participants.userId': userId, 'participants.1': { $exists: true } };
+  const filter = {
+    'participants.userId': userId,
+    $and: [{ $or: [{ type: 'group' }, { 'participants.1': { $exists: true } }] }],
+  };
   const findPage = (conditions, count) =>
     Conversation.find({ ...filter, ...conditions })
       .select(`${sidebarFields} unreadCounts.${userId}`)

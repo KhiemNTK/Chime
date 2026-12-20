@@ -9,6 +9,7 @@ export const objectIdSchema = z
   .transform((val) => val.toLowerCase());
 
 export const MAX_GROUP_PARTICIPANTS = 100;
+const groupName = z.string().trim().min(1).max(100);
 
 export const createConversationSchema = z
   .object({
@@ -65,3 +66,14 @@ export const getConversationsQuerySchema = z.object({
 });
 
 export const markAsSeenSchema = z.object({ lastMessageId: objectIdSchema.optional() });
+
+export const updateGroupSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('rename'), name: groupName }),
+  z.object({
+    action: z.literal('add-members'),
+    memberIds: z.array(objectIdSchema).min(1).max(MAX_GROUP_PARTICIPANTS),
+  }),
+  z.object({ action: z.literal('remove-member'), memberId: objectIdSchema }),
+  z.object({ action: z.literal('transfer-owner'), memberId: objectIdSchema }),
+  z.object({ action: z.literal('leave') }),
+]);

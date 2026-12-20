@@ -1,12 +1,14 @@
 import * as conversationService from '../services/conversation.service.js';
 import { io } from '../socket/index.js';
-import { emitToConversationParticipants } from '../socket/conversationRooms.js';
+import { emitToConversationParticipants, userRoom } from '../socket/conversationRooms.js';
+import { updateGroup } from '../services/group.service.js';
 import {
   createConversationSchema,
   getConversationsQuerySchema,
   getMessagesQuerySchema,
   markAsSeenSchema,
   objectIdSchema,
+  updateGroupSchema,
 } from '../validations/conversation.validation.js';
 
 export const validateCreateConversation = (req, res, next) => {
@@ -62,4 +64,14 @@ export const markAsSeen = async (req, res) => {
     lastMessageId,
   );
   return res.status(200).json(result);
+};
+
+export const manageGroup = async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const change = updateGroupSchema.parse(req.body);
+  const { conversation, removedUserId } = await updateGroup(conversationId, req.user._id, change);
+  const update = { conversationId, revision: conversation.group.revision };
+  emitToConversationParticipants(io, conversation, 'group-updated', update);
+  if (removedUserId) io.to(userRoom(removedUserId)).emit('group-access-revoked', update);
+  return res.status(200).json({ ...update, left: removedUserId === String(req.user._id) });
 };
