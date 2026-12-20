@@ -10,6 +10,9 @@ import GroupSettingsDialog from "./GroupSettingsDialog";
 import MessageSearchDialog from "./MessageSearchDialog";
 import ConversationNotifications from "./ConversationNotifications";
 import { useSocketStore } from "@/stores/useSocketStore";
+import { useVoiceCallStore } from "@/stores/useVoiceCallStore";
+import { Button } from "@/components/ui/button";
+import { Phone } from "lucide-react";
 
 const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
     chat?: Conversation;
@@ -21,6 +24,8 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
     const userId = useAuthStore((state) => state.user?._id);
     const otherUser = chat?.type === "direct" ? chat.participants.find((p) => p._id !== userId) : undefined;
     const isOnline = useSocketStore((state) => !!otherUser && state.onlineUsers.has(otherUser._id));
+    const startCall = useVoiceCallStore((state) => state.start);
+    const inCall = useVoiceCallStore((state) => !!state.call);
 
     if (!chat) {
         return (
@@ -70,6 +75,19 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
                         {chat.type === "direct" ? otherUser?.displayName : chat.group?.name}
                     </h2>
                 </div>
+                {otherUser && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label="Start voice call"
+                        title="Start voice call"
+                        disabled={inCall}
+                        onClick={() => void startCall(chat._id, otherUser.displayName)}
+                    >
+                        <Phone aria-hidden="true" />
+                    </Button>
+                )}
                 {onShowContext && <MessageSearchDialog key={chat._id} conversationId={chat._id} onSelect={onShowContext} />}
                 <ConversationNotifications key={`notifications-${chat._id}`} conversationId={chat._id} />
                 {chat.type === "group" && <GroupSettingsDialog key={chat._id} conversation={chat} />}

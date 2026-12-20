@@ -8,6 +8,7 @@ import { useThemeStore } from "@/stores/useThemeStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useSocketStore } from "@/stores/useSocketStore";
 import { lazy, Suspense, useEffect } from "react";
+import VoiceCallDialog from "@/components/chat/VoiceCallDialog";
 
 const ModerationPage = lazy(() => import("@/pages/ModerationPage"));
 const FeedPage = lazy(() => import("@/pages/FeedPage"));
@@ -32,6 +33,7 @@ function App() {
   return (
     <>
       <Toaster richColors />
+      {accessToken && <VoiceCallDialog />}
       <BrowserRouter>
         <Routes>
           {/*Public routes */}
