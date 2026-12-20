@@ -12,8 +12,10 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { io } from 'socket.io-client';
 import Conversation from '#app/models/Conversation';
+import Friend from '#app/models/Friend';
 import MessageOutbox from '#app/models/MessageOutbox';
 import User from '#app/models/User';
+import VoiceCall from '#app/models/VoiceCall';
 
 const port = process.env.CHIME_TEST_MONGO_PORT;
 const entry = fileURLToPath(new URL('../src/server.js', import.meta.url));
@@ -124,7 +126,86 @@ test(
     const seen = [];
     const foreign = [];
     const live = await connect(right, receiver, seen);
-    await connect(right, outsider, foreign);
+    const foreignSocket = await connect(right, outsider, foreign);
+
+    await t.test(
+      'voice calls reserve both accounts and relay only to the selected tabs',
+      async () => {
+        const alice = await connect(left, sender, []);
+        const aliceTab = await connect(right, sender, []);
+        const receiverTab = await connect(left, receiver, []);
+        const direct = await Conversation.create({
+          type: 'direct',
+          participants: [{ userId: sender._id }, { userId: receiver._id }],
+        });
+        const sendVoice = (socket, event, payload) =>
+          socket.timeout(5000).emitWithAck(`voice:${event}`, payload);
+        const voiceEvent = (socket, event) =>
+          once(socket, `voice:${event}`, { signal: AbortSignal.timeout(7000) }).then(
+            ([payload]) => payload,
+          );
+        const start = (socket, conversationId, callId = randomUUID()) =>
+          sendVoice(socket, 'start', { conversationId, callId });
+
+        assert.equal((await start(alice, direct.id)).ok, false, 'requires friendship');
+        assert.equal((await start(foreignSocket, direct.id)).ok, false, 'requires membership');
+        const extraTab = await connect(left, sender, []);
+        assert.equal((await start(extraTab, conversation.id)).ok, false, 'rejects group calls');
+        await Friend.create({
+          userA: sender._id,
+          userB: receiver._id,
+          requester: sender._id,
+          status: 'accepted',
+        });
+
+        const ring = voiceEvent(live, 'incoming');
+        const otherRing = voiceEvent(receiverTab, 'incoming');
+        const callIds = [randomUUID(), randomUUID()];
+        const senders = [aliceTab, await connect(left, sender, [])];
+        const results = await Promise.all(
+          senders.map((socket, index) => start(socket, direct.id, callIds[index])),
+        );
+        assert.equal(results.filter(({ ok }) => ok).length, 1);
+        const index = results.findIndex(({ ok }) => ok);
+        const caller = senders[index];
+        const callId = callIds[index];
+        assert.equal((await ring).callId, callId);
+        assert.equal((await otherRing).callId, callId);
+        assert.equal((await sendVoice(foreignSocket, 'accept', { callId })).ok, false);
+        const signal = { kind: 'description', description: { type: 'offer', sdp: 'v=0' } };
+        assert.equal((await sendVoice(caller, 'signal', { callId, signal })).ok, false);
+
+        const accepted = voiceEvent(caller, 'accepted');
+        const recipients = [live, receiverTab];
+        const received = await Promise.all(
+          recipients.map((socket) => sendVoice(socket, 'accept', { callId })),
+        );
+        assert.equal(received.filter(({ ok }) => ok).length, 1);
+        assert.equal((await accepted).callId, callId);
+        const receiverIndex = received.findIndex(({ ok }) => ok);
+        const callee = recipients[receiverIndex];
+        const otherTab = recipients[1 - receiverIndex];
+        const leaked = [];
+        otherTab.on('voice:signal', (data) => leaked.push(data));
+        foreignSocket.on('voice:signal', (data) => leaked.push(data));
+        assert.equal((await sendVoice(otherTab, 'signal', { callId, signal })).ok, false);
+        assert.equal(
+          (await sendVoice(callee, 'signal', { callId, signal })).ok,
+          false,
+          'only caller may offer',
+        );
+        const relayed = voiceEvent(callee, 'signal');
+        assert.equal((await sendVoice(caller, 'signal', { callId, signal })).ok, true);
+        assert.deepEqual(await relayed, { callId, signal });
+        assert.equal((await sendVoice(callee, 'heartbeat', { callId })).ok, true);
+        assert.deepEqual(leaked, []);
+
+        const ended = voiceEvent(callee, 'ended');
+        caller.disconnect();
+        assert.deepEqual(await ended, { callId, reason: 'disconnected' });
+        assert.equal(await VoiceCall.exists({ _id: callId }), null);
+      },
+    );
 
     const send = async (backend, content, clientMessageId, replyToId) => {
       const response = await fetch(`${backend.address}/api/messages/group`, {

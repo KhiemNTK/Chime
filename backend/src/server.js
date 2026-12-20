@@ -33,6 +33,7 @@ import Post from '#app/models/Post';
 import PostComment from '#app/models/PostComment';
 import PushSubscription from '#app/models/PushSubscription';
 import PushDelivery from '#app/models/PushDelivery';
+import VoiceCall from '#app/models/VoiceCall';
 import { startMessageDispatcher } from '#app/services/messageOutbox.service';
 import { startPushDispatcher } from '#app/services/pushDelivery.service';
 import { pushConfig } from '#app/libs/webPush';
@@ -119,6 +120,7 @@ async function start() {
       PushSubscription,
       PushDelivery,
       Session,
+      VoiceCall,
     ].map((model) => model.createIndexes()),
   );
   await migrateLegacyRefreshTokens();

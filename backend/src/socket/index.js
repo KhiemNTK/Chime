@@ -3,6 +3,8 @@ import http from 'node:http';
 import express from 'express';
 import { socketAuthMiddleware } from '#app/middlewares/socketMiddleware';
 import { userRoom } from '#app/socket/conversationRooms';
+import { registerVoiceCalls } from '#app/socket/voiceCalls';
+import { configureVoiceIce } from '#app/libs/voiceIce';
 
 const app = express();
 const server = http.createServer(app);
@@ -11,12 +13,18 @@ const io = new Server(server, {
 });
 
 io.use(socketAuthMiddleware);
+const voiceIce = configureVoiceIce();
 
 const onlineUsers = new Map();
 let sharedOnline = new Set();
 let presenceRequest;
 
 io.on('chime:presence', (acknowledge) => acknowledge([...onlineUsers.keys()]));
+io.on('chime:voice-online', (userId, acknowledge) => acknowledge(onlineUsers.has(userId)));
+
+const isVoicePeerOnline = async (userId) =>
+  onlineUsers.has(userId) ||
+  (await io.serverSideEmitWithAck('chime:voice-online', userId)).some(Boolean);
 
 const syncPresence = () => {
   if (presenceRequest || !onlineUsers.size) return;
@@ -48,6 +56,7 @@ io.on('connection', async (socket) => {
 
   const connections = onlineUsers.get(userId) ?? 0;
   onlineUsers.set(userId, connections + 1);
+  registerVoiceCalls(io, socket, voiceIce, isVoicePeerOnline);
 
   socket.on('disconnect', () => {
     const remaining = onlineUsers.get(userId) - 1;
