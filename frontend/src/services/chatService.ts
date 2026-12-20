@@ -5,6 +5,8 @@ import type {
   GroupAction,
   GroupChange,
   Message,
+  MessageContext,
+  MessageSearchPage,
   PendingMessage,
   ReadReceipt,
 } from "@/types/chat";
@@ -54,6 +56,22 @@ export const chatService = {
       params: { limit: pageLimit, cursor },
     });
     return { messages: res.data.messages, cursor: res.data.nextCursor };
+  },
+
+  async searchMessages(id: string, q: string, cursor: string | undefined, signal: AbortSignal) {
+    const { data } = await api.get<MessageSearchPage>(`/conversations/${id}/messages/search`, {
+      params: { q, cursor },
+      signal,
+    });
+    return data;
+  },
+
+  async fetchMessageContext(id: string, messageId: string, signal: AbortSignal) {
+    const { data } = await api.get<MessageContext>(
+      `/conversations/${id}/messages/${messageId}/context`,
+      { signal },
+    );
+    return data;
   },
 
   async markAsSeen(conversationId: string, lastMessageId: string) {

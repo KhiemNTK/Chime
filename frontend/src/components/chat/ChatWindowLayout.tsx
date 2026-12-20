@@ -5,59 +5,77 @@ import { SidebarInset } from "../ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
 import ChatWindowBody from "./ChatWindowBody";
 import MessageInput from "./MessageInput";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import ChatWindowSkeleton from "../skeleton/ChatWindowSkeleton";
+import MessageContextView from "./MessageContextView";
+import type { Conversation, MessageContext } from "@/types/chat";
 
-const ChatWindowLayout = () => {
-  const {
-    activeConversationId,
-    conversations,
-    messages,
-    messageLoading: loading,
-    markAsSeen,
-  } = useChatStore();
+const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
+  const messagePage = useChatStore((state) => state.messages[conversation._id]);
+  const loading = useChatStore((state) => state.messageLoading);
+  const markAsSeen = useChatStore((state) => state.markAsSeen);
   const userId = useAuthStore((state) => state.user?._id);
+  const [context, setContext] = useState<MessageContext | null>(null);
 
-  const selectedConvo =
-    conversations.find((c) => c._id === activeConversationId) ?? null;
-  const lastMessage = activeConversationId && messages[activeConversationId]?.items.at(-1);
-  const unreadCount = userId ? selectedConvo?.unreadCounts?.[userId] ?? 0 : 0;
-  const alreadySeen = selectedConvo?.seenBy?.some(
+  const lastMessage = messagePage?.items.at(-1);
+  const unreadCount = userId ? (conversation.unreadCounts?.[userId] ?? 0) : 0;
+  const alreadySeen = conversation.seenBy?.some(
     (reader) => (typeof reader === "string" ? reader : reader._id) === userId,
   );
   const visibleMessageId =
-    !loading && userId && lastMessage && lastMessage._id === selectedConvo?.lastMessage?._id &&
+    !context &&
+    !loading &&
+    userId &&
+    lastMessage &&
+    lastMessage._id === conversation.lastMessage?._id &&
     (unreadCount > 0 || (!lastMessage.isOwn && !alreadySeen))
       ? lastMessage._id
       : undefined;
 
   useEffect(() => {
-    if (activeConversationId && visibleMessageId) {
-      void markAsSeen(activeConversationId, visibleMessageId);
+    if (visibleMessageId) {
+      void markAsSeen(conversation._id, visibleMessageId);
     }
-  }, [activeConversationId, markAsSeen, visibleMessageId]);
+  }, [conversation._id, markAsSeen, visibleMessageId]);
 
-  if (!selectedConvo) {
-    return <ChatWelcomeScreen />;
-  }
-
-  if (loading) {
+  if (loading && !messagePage && !context) {
     return <ChatWindowSkeleton />;
   }
 
   return (
     <SidebarInset className="flex flex-col h-full flex-1 overflow-hidden rounded-sm shadow-md">
       {/* Header */}
-      <ChatWindowHeader chat={selectedConvo} />
+      <ChatWindowHeader chat={conversation} onShowContext={setContext} />
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto bg-primary-foreground">
-        <ChatWindowBody />
+        {context ? (
+          <MessageContextView
+            conversation={conversation}
+            context={context}
+            onBack={() => setContext(null)}
+          />
+        ) : (
+          <ChatWindowBody />
+        )}
       </div>
 
       {/* Footer */}
-      <MessageInput key={selectedConvo._id} selectedConvo={selectedConvo} />
+      <div hidden={!!context}>
+        <MessageInput selectedConvo={conversation} />
+      </div>
     </SidebarInset>
+  );
+};
+
+const ChatWindowLayout = () => {
+  const conversation = useChatStore((state) =>
+    state.conversations.find(({ _id }) => _id === state.activeConversationId),
+  );
+  return conversation ? (
+    <ActiveChatWindow key={conversation._id} conversation={conversation} />
+  ) : (
+    <ChatWelcomeScreen />
   );
 };
 

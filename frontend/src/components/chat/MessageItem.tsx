@@ -9,7 +9,7 @@ interface MessageItemProps {
   index: number;
   messages: Message[];
   selectedConvo: Conversation;
-  lastMessageStatus: "delivered" | "seen";
+  lastMessageStatus?: "delivered" | "seen";
 }
 
 const MessageItem = ({
@@ -62,8 +62,8 @@ const MessageItem = ({
             {isGroupBreak && (
               <UserAvatar
                 type="chat"
-                name={participant?.displayName ?? "Chime"}
-                avatarUrl={participant?.avatarUrl ?? undefined}
+                name={participant?.displayName || message.sender?.displayName || "Unknown sender"}
+                avatarUrl={participant?.avatarUrl ?? message.sender?.avatarUrl ?? undefined}
               />
             )}
           </div>
@@ -86,7 +86,7 @@ const MessageItem = ({
           </Card>
 
           {/* seen/ delivered */}
-          {message.isOwn && message._id?.toString() === selectedConvo.lastMessage?._id?.toString() && (
+          {lastMessageStatus && message.isOwn && message._id === selectedConvo.lastMessage?._id && (
             <Badge
               variant="outline"
               className={cn(

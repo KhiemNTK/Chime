@@ -70,12 +70,23 @@ export interface Message {
   _id: string;
   conversationId: string;
   senderId: string;
+  sender?: { _id: string; displayName: string | null; avatarUrl?: string | null };
   clientMessageId?: string;
   content: string | null;
   imgUrl?: string | null;
   updatedAt?: string | null;
   createdAt: string;
   isOwn?: boolean;
+}
+
+export interface MessageSearchPage {
+  messages: Message[];
+  nextCursor: string | null;
+}
+
+export interface MessageContext {
+  anchorId: string;
+  messages: Message[];
 }
 
 export interface PendingMessage {

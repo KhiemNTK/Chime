@@ -1,5 +1,5 @@
 import { useChatStore } from "@/stores/useChatStore";
-import type { Conversation } from "@/types/chat";
+import type { Conversation, MessageContext } from "@/types/chat";
 import { SidebarTrigger } from "../ui/sidebar";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { Separator } from "../ui/separator";
@@ -7,9 +7,13 @@ import UserAvatar from "./UserAvatar";
 import StatusBadge from "./StatusBadge";
 import GroupChatAvatar from "./GroupChatAvatar";
 import GroupSettingsDialog from "./GroupSettingsDialog";
+import MessageSearchDialog from "./MessageSearchDialog";
 import { useSocketStore } from "@/stores/useSocketStore";
 
-const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
+const ChatWindowHeader = ({ chat, onShowContext }: {
+    chat?: Conversation;
+    onShowContext?: (context: MessageContext) => void;
+}) => {
     const { conversations, activeConversationId } = useChatStore();
     const { user } = useAuthStore();
     chat = chat ?? conversations.find((c) => c._id?.toString() === activeConversationId?.toString());
@@ -64,6 +68,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                         {chat.type === "direct" ? otherUser?.displayName : chat.group?.name}
                     </h2>
                 </div>
+                {onShowContext && <MessageSearchDialog key={chat._id} conversationId={chat._id} onSelect={onShowContext} />}
                 {chat.type === "group" && <GroupSettingsDialog key={chat._id} conversation={chat} />}
             </div>
         </header>
