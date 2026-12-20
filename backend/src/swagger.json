@@ -11,6 +11,57 @@
     }
   ],
   "paths": {
+    "/conversations/{conversationId}/messages/{messageId}/reports": {
+      "post": {
+        "summary": "Report another user's message in a conversation",
+        "tags": ["Moderation"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "messageId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["reason"], "properties": {
+            "reason": { "type": "string", "enum": ["harassment", "spam", "threat", "other"] },
+            "details": { "type": "string", "maxLength": 500 }
+          }
+        } } } },
+        "responses": {
+          "201": { "description": "Report created" },
+          "200": { "description": "Existing report for this reporter and message" },
+          "400": { "description": "Invalid report or sender reporting their own message" },
+          "404": { "description": "Conversation or message unavailable" },
+          "429": { "description": "Report limit exceeded" }
+        }
+      }
+    },
+    "/moderation/reports": {
+      "get": {
+        "summary": "List reported messages for a moderator",
+        "tags": ["Moderation"],
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "resolved", "dismissed"], "default": "open" } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Up to 20 reports and nextCursor or null" }, "403": { "description": "Moderator access required" } }
+      }
+    },
+    "/moderation/reports/{reportId}": {
+      "patch": {
+        "summary": "Dismiss a report or remove its message",
+        "tags": ["Moderation"],
+        "parameters": [{ "name": "reportId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["action", "note"], "properties": {
+            "action": { "type": "string", "enum": ["remove", "dismiss"] },
+            "note": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        } } } },
+        "responses": {
+          "204": { "description": "Decision recorded" }, "403": { "description": "Moderator access required" },
+          "404": { "description": "Report not found" }, "409": { "description": "Report was already reviewed" }
+        }
+      }
+    },
     "/notifications/device": {
       "get": {
         "summary": "Get Web Push availability and subscription status for this session",

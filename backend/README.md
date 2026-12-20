@@ -27,6 +27,12 @@ Set `AWS_REGION` and `S3_ATTACHMENTS_BUCKET` on the backend. The AWS SDK uses it
 - Replies reference a message within the same conversation. History and realtime events resolve the original preview from the current message, including a deletion notice when the original was removed.
 - Only the sender may edit or delete a message while they are a member of its conversation. PATCH and DELETE requests include the last known message revision. A stale edit that would overwrite newer text returns HTTP 409. Deletion preserves the message ID and order while clearing text and attachment access for everyone.
 
+## Message moderation
+
+- Grant an existing account access from `backend` with `npm run moderation:role -- <username> moderator`. Use `member` to revoke it. Review APIs read the account role from MongoDB on each request.
+- A conversation member can report another member's message once. The case stores the reason, optional details, and the reported text and revision. Attachment presence is recorded without storing its URL or storage key. Only moderators can read the case and its evidence. Report evidence and decisions remain available after message deletion for review.
+- A moderator can dismiss a case or remove its message. The decision records the moderator, time, action, and note. A removal writes the normal deletion marker and realtime event in the same transaction as the decision. Use the S3 cleanup task for attachments scheduled for removal.
+
 ## Browser notifications
 
 - To enable Web Push, run `npm exec -- web-push generate-vapid-keys` from `backend`. Set `WEB_PUSH_SUBJECT` to a `mailto:` contact and set `WEB_PUSH_PUBLIC_KEY` and `WEB_PUSH_PRIVATE_KEY` on every backend instance. Keep the private key server-side and keep the key pair stable across deployments. Leaving these options unset disables push. [Web Push library](https://github.com/web-push-libs/web-push)

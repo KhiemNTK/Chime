@@ -17,8 +17,17 @@ import { checkGroupFriendship } from '#app/middlewares/friendMiddleware';
 import { deleteMessage, editMessage } from '#app/controllers/messageController';
 import { getConversationMute, setConversationMute } from '#app/services/pushSubscription.service';
 import { objectIdSchema } from '#app/validations/conversation.validation';
+import { submitReport } from '#app/controllers/moderationController';
 
 const router = Router();
+const limitReports = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  keyGenerator: (req) => String(req.user._id),
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many reports. Try again later.' },
+});
 const limitUploads = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 30,
@@ -36,6 +45,7 @@ router.get('/:conversationId/messages/search', searchMessages);
 router.get('/:conversationId/messages/:messageId/context', getMessageContext);
 router.patch('/:conversationId/messages/:messageId', editMessage);
 router.delete('/:conversationId/messages/:messageId', deleteMessage);
+router.post('/:conversationId/messages/:messageId/reports', limitReports, submitReport);
 router.post('/:conversationId/attachments', limitUploads, startAttachmentUpload);
 router.get('/:conversationId/messages/:messageId/attachment', downloadAttachment);
 router.patch('/:conversationId/seen', markAsSeen);

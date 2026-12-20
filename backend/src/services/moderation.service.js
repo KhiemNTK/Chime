@@ -1,0 +1,93 @@
+import mongoose from 'mongoose';
+import Conversation from '#app/models/Conversation';
+import Message from '#app/models/Message';
+import MessageReport from '#app/models/MessageReport';
+import User from '#app/models/User';
+import { HttpError } from '#app/services/auth.service';
+import { removeReportedMessage } from '#app/services/messageMutation.service';
+
+const pageSize = 20;
+
+export const reportMessage = async (conversationId, messageId, reporterId, fields) => {
+  const isMember = await Conversation.exists({
+    _id: conversationId,
+    'participants.userId': reporterId,
+  });
+  if (!isMember) throw new HttpError(404, 'Conversation not found');
+  const lookup = { messageId, reporterId };
+  const message = await Message.findOne({ _id: messageId, conversationId })
+    .select('senderId content attachment._id revision deletedAt')
+    .lean();
+  if (!message) throw new HttpError(404, 'Message not found');
+  if (message.senderId.equals(reporterId))
+    throw new HttpError(400, 'You cannot report your own message');
+  if (message.deletedAt) {
+    const existing = await MessageReport.exists(lookup);
+    if (existing) return { reportId: existing._id, created: false };
+    throw new HttpError(404, 'Message is no longer available');
+  }
+
+  try {
+    const report = await MessageReport.create({
+      ...lookup,
+      conversationId,
+      senderId: message.senderId,
+      ...fields,
+      evidence: {
+        content: (message.content ?? '').slice(0, 2000),
+        hadAttachment: !!message.attachment,
+        revision: message.revision ?? 0,
+      },
+    });
+    return { reportId: report._id, created: true };
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const existing = await MessageReport.exists(lookup);
+    if (!existing) throw error;
+    return { reportId: existing._id, created: false };
+  }
+};
+
+export const listReports = async ({ status, cursor }) => {
+  const reports = await MessageReport.find({ status, ...(cursor && { _id: { $lt: cursor } }) })
+    .sort({ _id: -1 })
+    .limit(pageSize + 1)
+    .lean();
+  const hasMore = reports.length > pageSize;
+  if (hasMore) reports.pop();
+  await MessageReport.populate(
+    reports,
+    ['reporterId', 'senderId', 'decision.actorId'].map((path) => ({
+      path,
+      select: 'username displayName',
+      options: { lean: true },
+      transform: (user, id) => user ?? { _id: id },
+    })),
+  );
+  return { reports, nextCursor: hasMore ? reports.at(-1)._id : null };
+};
+
+export const resolveReport = (reportId, actorId, { action, note }) =>
+  mongoose.connection.transaction(
+    async (session) => {
+      if (!(await User.exists({ _id: actorId, role: 'moderator' }).session(session))) {
+        throw new HttpError(403, 'Moderator access required');
+      }
+      const report = await MessageReport.findById(reportId).session(session);
+      if (!report) throw new HttpError(404, 'Report not found');
+      if (report.status !== 'open') {
+        if (
+          report.decision?.actorId?.equals(actorId) &&
+          report.decision.action === action &&
+          report.decision.note === note
+        )
+          return;
+        throw new HttpError(409, 'This report has already been reviewed');
+      }
+      report.status = action === 'remove' ? 'resolved' : 'dismissed';
+      report.decision = { actorId, action, note, decidedAt: new Date() };
+      await report.save({ session });
+      if (action === 'remove') await removeReportedMessage(report, session);
+    },
+    { writeConcern: { w: 'majority' } },
+  );

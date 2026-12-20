@@ -10,6 +10,61 @@ import {
   withReplyPreviews,
 } from '#app/utils/messageHelper';
 
+const loadMessage = (conversationId, messageId, session) =>
+  Message.findOne({ _id: messageId, conversationId }).select('+sendFingerprint').session(session);
+
+const saveMutation = async (conversation, current, content, session) => {
+  if (current.clientMessageId && !current.sendFingerprint) {
+    current.sendFingerprint = messageSendFingerprint(
+      current.content,
+      current.attachment?._id,
+      current.replyToId,
+    );
+  }
+  current.revision = (current.revision ?? 0) + 1;
+  if (content === undefined) {
+    current.deletedAt = new Date();
+    current.content = '';
+    current.deletedAttachmentId = current.attachment?._id;
+    current.attachment = undefined;
+    current.imgUrl = undefined;
+    current.replyToId = undefined;
+  } else {
+    current.content = content;
+    current.editedAt = new Date();
+  }
+  await current.save({ session });
+
+  // Serialize mutations with membership changes and avoid replacing the preview of a newer message.
+  const update = { $inc: { messageMutationVersion: 1 } };
+  if (conversation.lastMessage?._id === String(current._id)) {
+    update.$set = {
+      'lastMessage.content': messagePreview(current),
+      'lastMessage.revision': current.revision,
+    };
+  }
+  await Conversation.updateOne({ _id: conversation._id }, update, { session });
+  await new MessageOutbox({
+    _id: new mongoose.Types.ObjectId(),
+    messageId: current._id,
+    conversationId: conversation._id,
+    recipients: conversation.participants.map(({ userId }) => userId),
+    kind: 'message-updated',
+  }).save({ session });
+  return publicMessage(current);
+};
+
+// Only the report resolution service calls this, after authorizing the moderator in its transaction.
+export const removeReportedMessage = async ({ conversationId, messageId }, session) => {
+  const conversation = await Conversation.findById(conversationId)
+    .select('participants lastMessage')
+    .session(session)
+    .lean();
+  if (!conversation) return;
+  const message = await loadMessage(conversationId, messageId, session);
+  if (message && !message.deletedAt) await saveMutation(conversation, message, undefined, session);
+};
+
 export const mutateMessage = async (conversationId, messageId, userId, { revision, content }) => {
   const deleting = content === undefined;
   const message = await mongoose.connection.transaction(
@@ -23,9 +78,7 @@ export const mutateMessage = async (conversationId, messageId, userId, { revisio
         .lean();
       if (!conversation) throw new HttpError(404, 'Conversation not found');
 
-      const current = await Message.findOne({ _id: messageId, conversationId })
-        .select('+sendFingerprint')
-        .session(session);
+      const current = await loadMessage(conversationId, messageId, session);
       if (!current) throw new HttpError(404, 'Message not found in this conversation');
       if (!current.senderId.equals(userId))
         throw new HttpError(403, 'Only the sender can change this message');
@@ -35,44 +88,7 @@ export const mutateMessage = async (conversationId, messageId, userId, { revisio
       if ((current.revision ?? 0) !== revision)
         throw new HttpError(409, 'The message changed. Reload it and try again.');
 
-      if (current.clientMessageId && !current.sendFingerprint) {
-        current.sendFingerprint = messageSendFingerprint(
-          current.content,
-          current.attachment?._id,
-          current.replyToId,
-        );
-      }
-      current.revision = revision + 1;
-      if (deleting) {
-        current.deletedAt = new Date();
-        current.content = '';
-        current.deletedAttachmentId = current.attachment?._id;
-        current.attachment = undefined;
-        current.imgUrl = undefined;
-        current.replyToId = undefined;
-      } else {
-        current.content = content;
-        current.editedAt = new Date();
-      }
-      await current.save({ session });
-
-      // Serialize mutations with membership changes and avoid replacing the preview of a newer message.
-      const update = { $inc: { messageMutationVersion: 1 } };
-      if (conversation.lastMessage?._id === messageId) {
-        update.$set = {
-          'lastMessage.content': messagePreview(current),
-          'lastMessage.revision': current.revision,
-        };
-      }
-      await Conversation.updateOne({ _id: conversation._id }, update, { session });
-      await new MessageOutbox({
-        _id: new mongoose.Types.ObjectId(),
-        messageId: current._id,
-        conversationId: conversation._id,
-        recipients: conversation.participants.map(({ userId }) => userId),
-        kind: 'message-updated',
-      }).save({ session });
-      return publicMessage(current);
+      return saveMutation(conversation, current, content, session);
     },
     { writeConcern: { w: 'majority' } },
   );
