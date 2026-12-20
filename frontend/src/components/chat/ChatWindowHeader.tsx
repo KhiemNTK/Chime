@@ -13,6 +13,7 @@ import { useSocketStore } from "@/stores/useSocketStore";
 import { useVoiceCallStore } from "@/stores/useVoiceCallStore";
 import { Button } from "@/components/ui/button";
 import { Phone } from "lucide-react";
+import CallHistoryDialog from "./CallHistoryDialog";
 
 const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
     chat?: Conversation;
@@ -88,6 +89,7 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
                         <Phone aria-hidden="true" />
                     </Button>
                 )}
+                {otherUser && <CallHistoryDialog key={chat._id} conversationId={chat._id} peerName={otherUser.displayName} />}
                 {onShowContext && <MessageSearchDialog key={chat._id} conversationId={chat._id} onSelect={onShowContext} />}
                 <ConversationNotifications key={`notifications-${chat._id}`} conversationId={chat._id} />
                 {chat.type === "group" && <GroupSettingsDialog key={chat._id} conversation={chat} />}

@@ -1,6 +1,8 @@
 import type { Socket } from "socket.io-client";
 import { toast } from "sonner";
 import { create } from "zustand";
+import { useAuthStore } from "@/stores/useAuthStore";
+import type { CallHistoryEvent } from "@/services/voiceCallService";
 
 type Phase = "dialing" | "ringing" | "incoming" | "answering" | "connecting" | "connected";
 type Signal =
@@ -24,6 +26,7 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   heartbeat?: ReturnType<typeof setInterval>;
   accepted?: boolean;
+  reportedConnection?: boolean;
   queue: Promise<void>;
   pendingSignals: Signal[];
   candidates: RTCIceCandidateInit[];
@@ -31,6 +34,7 @@ type Session = {
 
 type VoiceState = {
   call: CallView | null;
+  lastHistoryEvent: CallHistoryEvent | null;
   start: (conversationId: string, name: string) => Promise<void>;
   accept: () => Promise<void>;
   hangUp: () => void;
@@ -38,7 +42,7 @@ type VoiceState = {
 };
 
 type CallReply<T> = { ok: false; message: string } | ({ ok: true } & T);
-type StartedReply = { ringMs: number; iceServers: RTCIceServer[] };
+type StartedReply = { offline: true } | { offline?: false; ringMs: number; iceServers: RTCIceServer[] };
 type AcceptedReply = { iceServers: RTCIceServer[] };
 type CallKey = { callId: string };
 
@@ -130,6 +134,12 @@ const prepareMicrophone = async (session: Session) => {
 
 const loseMedia = (session: Session) => finish(session, "Could not maintain the voice connection.", true);
 
+const reportConnection = (session: Session) => {
+  if (session.reportedConnection) return;
+  session.reportedConnection = true;
+  void request(session, "connected").catch(() => { session.reportedConnection = false; });
+};
+
 const applySignal = async (session: Session, signal: Signal) => {
   const peer = session.peer;
   if (!peer || current !== session) return;
@@ -176,6 +186,7 @@ const createPeer = (session: Session, iceServers: RTCIceServer[]) => {
     if (peer.connectionState === "connected") {
       clearTimeout(session.timer);
       updateView({ phase: "connected" });
+      reportConnection(session);
     } else if (peer.connectionState === "disconnected") {
       updateView({ phase: "connecting" });
       expireAfter(session, 10_000, "The voice connection was interrupted.");
@@ -192,6 +203,7 @@ const startNegotiation = (session: Session) => {
   updateView({ phase: "connecting" });
   expireAfter(session, 20_000, "Could not connect the voice call.");
   session.heartbeat = setInterval(() => {
+    if (session.peer?.connectionState === "connected") reportConnection(session);
     void request(session, "heartbeat").catch(() => loseMedia(session));
   }, 15_000);
 };
@@ -211,6 +223,7 @@ const sendOffer = async (session: Session) => {
 
 export const useVoiceCallStore = create<VoiceState>(() => ({
   call: null,
+  lastHistoryEvent: null,
   start: async (conversationId, name) => {
     if (current) return;
     if (!socket?.connected) {
@@ -225,14 +238,18 @@ export const useVoiceCallStore = create<VoiceState>(() => ({
     try {
       if (!(await prepareMicrophone(session))) return;
       session.requested = true;
-      const { ringMs, iceServers } = await request<StartedReply>(session, "start", { conversationId });
+      const started = await request<StartedReply>(session, "start", { conversationId });
+      if (started.offline) {
+        finish(session, "They're offline. A missed call was recorded.");
+        return;
+      }
       if (!isCurrent(session)) {
         void request(session, "end").catch(() => {});
         return;
       }
-      createPeer(session, iceServers);
+      createPeer(session, started.iceServers);
       updateView({ phase: "ringing" });
-      expireAfter(session, ringMs, "No answer.");
+      session.timer = setTimeout(() => finish(session, "No answer."), started.ringMs);
       if (session.accepted) void sendOffer(session);
     } catch (error) {
       finish(session, messageFor(error), true);
@@ -277,6 +294,7 @@ export const useVoiceCallStore = create<VoiceState>(() => ({
 
 export const bindVoiceCalls = (activeSocket: Socket) => {
   socket = activeSocket;
+  useVoiceCallStore.setState({ lastHistoryEvent: null });
   const findSession = (callId: string) =>
     current?.id === callId && current.socket === activeSocket ? current : undefined;
 
@@ -311,7 +329,16 @@ export const bindVoiceCalls = (activeSocket: Socket) => {
     if (!session) return;
     if (reason === "declined") finish(session, session.incoming ? undefined : "Call declined.");
     else if (reason === "unavailable") finish(session, "This call is no longer available.");
+    else if (reason === "timeout") finish(session, session.incoming ? undefined : "No answer.");
+    else if (reason === "offline") finish(session, "They're offline. A missed call was recorded.");
     else finish(session, reason === "disconnected" ? "The other person disconnected." : "Call ended.");
+  });
+  activeSocket.on("voice:history", (event: CallHistoryEvent) => {
+    if (socket !== activeSocket || useVoiceCallStore.getState().lastHistoryEvent?.id === event.id) return;
+    useVoiceCallStore.setState({ lastHistoryEvent: event });
+    if (event.outcome === "missed" && event.calleeId === useAuthStore.getState().user?._id && !document.hidden) {
+      toast.info("Missed voice call", { description: "Open the chat's call history to call back." });
+    }
   });
   activeSocket.on("disconnect", () => {
     if (current?.socket === activeSocket) finish(current, "The call connection was lost.");

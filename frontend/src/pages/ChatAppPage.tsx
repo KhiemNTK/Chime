@@ -24,7 +24,10 @@ export const ChatAppPage = () => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
       if (data?.type === "chime:open-conversation" && typeof data.conversationId === "string" && /^[a-f0-9]{24}$/.test(data.conversationId)) {
-        setSearchParams({ conversation: data.conversationId }, { replace: true });
+        setSearchParams({
+          conversation: data.conversationId,
+          ...(data.missedCall === true ? { calls: data.conversationId } : {}),
+        }, { replace: true });
       }
     };
     navigator.serviceWorker.addEventListener("message", onMessage);
