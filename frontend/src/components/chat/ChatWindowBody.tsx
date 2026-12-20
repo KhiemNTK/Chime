@@ -3,7 +3,7 @@ import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import MessageItem from "./MessageItem";
 import { useLayoutEffect, useRef } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
-import { Button } from "../ui/button";
+import { Button } from "@/components/ui/button";
 
 const ChatWindowBody = () => {
   const {
@@ -107,9 +107,16 @@ const ChatWindowBody = () => {
           <div className="flex flex-col items-end gap-3 pt-2" aria-live="polite">
             {pendingMessages.map((message) => (
               <div key={message.clientMessageId} className="flex max-w-xs flex-col items-end gap-1 lg:max-w-md">
-                <p className="chat-bubble-sent wrap-break-word rounded-lg px-3 py-2 text-sm opacity-80">{message.content}</p>
+                <div className="chat-bubble-sent wrap-break-word rounded-lg px-3 py-2 text-sm opacity-80">
+                  {message.content && <p>{message.content}</p>}
+                  {message.file && <p className="break-all">{message.file.name}</p>}
+                </div>
                 {message.status === "sending" ? (
-                  <span className="text-xs text-muted-foreground">Sending…</span>
+                  <span role="status" className="text-xs text-muted-foreground">
+                    {message.file && !message.attachmentId
+                      ? `Uploading… ${message.uploadProgress ?? 0}%`
+                      : "Sending…"}
+                  </span>
                 ) : (
                   <>
                     <span className="text-right text-xs text-destructive">{message.error ?? "Failed to send"}</span>
