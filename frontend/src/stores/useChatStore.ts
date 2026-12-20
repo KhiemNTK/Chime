@@ -5,7 +5,7 @@ import type { Conversation, Message, PendingMessage } from "@/types/chat";
 import { isAxiosError } from "axios";
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import { appendMessage, clearConfirmedMessages, compareConversations, deduplicateDirectConversations, filterValidConversations, updateMessageState } from "@/lib/chat.utils";
+import { appendMessage, clearConfirmedMessages, compareConversations, compareMessages, deduplicateDirectConversations, filterValidConversations, getMessageSyncAnchor, updateMessageState } from "@/lib/chat.utils";
 
 let conversationRequest: Promise<void> | undefined;
 let refreshQueued = false;
@@ -288,7 +288,7 @@ export const useChatStore = create<ChatState>()(
         const userId = useAuthStore.getState().user?._id;
         const lastCachedId = anchor.conversationId === activeConversationId
           ? anchor.lastMessageId
-          : activePage?.items.at(-1)?._id;
+          : getMessageSyncAnchor(activePage);
         const fetched: Message[] = [];
         let cursor: string | null | undefined;
         let reachedCache = false;
@@ -312,7 +312,13 @@ export const useChatStore = create<ChatState>()(
               ...message,
               isOwn: message.senderId === userId,
             }]));
-            for (const message of current?.items ?? []) byId.set(message._id, message);
+            const newestFetched = fetched.reduce<Message | undefined>((newest, message) =>
+              !newest || compareMessages(message, newest) > 0 ? message : newest, undefined);
+            for (const message of current?.items ?? []) {
+              if (reachedCache || byId.has(message._id) || !newestFetched || compareMessages(message, newestFetched) > 0) {
+                byId.set(message._id, message);
+              }
+            }
 
             const nextCursor = reachedCache ? current?.nextCursor : cursor;
             return {
@@ -320,7 +326,7 @@ export const useChatStore = create<ChatState>()(
               messages: {
                 ...state.messages,
                 [activeConversationId]: {
-                  items: [...byId.values()].sort((a, b) => a._id.localeCompare(b._id)),
+                  items: [...byId.values()].sort(compareMessages),
                   nextCursor,
                   hasMore: !!nextCursor,
                 },
@@ -368,12 +374,11 @@ export const useChatStore = create<ChatState>()(
             const prev = latest?.items ?? [];
 
             // Deduplicate to prevent double-appending in React Strict Mode
-            const newMessages = processed.filter(
-              (p) => !prev.some((pr) => pr._id === p._id)
-            );
+            const currentIds = new Set(prev.map(({ _id }) => _id));
+            const newMessages = processed.filter(({ _id }) => !currentIds.has(_id));
 
             const merged =
-              prev.length > 0 ? [...newMessages, ...prev] : newMessages;
+              prev.length > 0 ? [...newMessages, ...prev].sort(compareMessages) : newMessages;
             const updatedCursor = latest?.nextCursor !== current?.nextCursor ? latest?.nextCursor : cursor;
 
             return {
@@ -499,6 +504,9 @@ export const useChatStore = create<ChatState>()(
         set((state) => ({
           conversations: state.conversations.map((current) => {
             if (current._id !== conversation._id ||
+                (conversation.messageSequence !== undefined &&
+                  (current.messageSequence ?? 0) > conversation.messageSequence) ||
+                (conversation.lastMessage?._id && current.lastMessage?._id === conversation.lastMessage._id) ||
                 (conversation.lastMessageAt && (current.lastMessageAt ?? "") > conversation.lastMessageAt)) {
               return current;
             }

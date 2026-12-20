@@ -34,6 +34,19 @@ export const deduplicateDirectConversations = (
 export const compareConversations = (a: Conversation, b: Conversation) =>
   (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? "") || b._id.localeCompare(a._id);
 
+export const compareMessages = (a: Message, b: Message) =>
+  (a.sequence ?? 0) - (b.sequence ?? 0) || a._id.localeCompare(b._id);
+
+export const getMessageSyncAnchor = (page?: ChatState["messages"][string]) => {
+  if (!page || page.nextCursor === undefined) return undefined;
+  let previous: Message | undefined;
+  for (const message of page.items) {
+    if (previous && message.sequence && message.sequence > (previous.sequence ?? 0) + 1) break;
+    previous = message;
+  }
+  return previous?._id;
+};
+
 /** Append a new message to the conversation's message list in state. */
 export const appendMessage = (
   messagesState: ChatState["messages"],
@@ -49,7 +62,7 @@ export const appendMessage = (
 
   const merged = [...items, message];
   const last = items.at(-1);
-  if (last && last._id > message._id) merged.sort((a, b) => a._id.localeCompare(b._id));
+  if (last && compareMessages(last, message) > 0) merged.sort(compareMessages);
 
   return {
     ...messagesState,
@@ -84,7 +97,7 @@ export const buildLastMessagePatch = (
   userId: string,
   displayName: string,
   avatarUrl?: string
-): Pick<Conversation, "lastMessage" | "lastMessageAt" | "seenBy"> => ({
+): Pick<Conversation, "lastMessage" | "lastMessageAt" | "messageSequence" | "seenBy"> => ({
   lastMessage: {
     _id: savedMessage._id,
     content: savedMessage.content || savedMessage.attachment?.name || "",
@@ -92,6 +105,7 @@ export const buildLastMessagePatch = (
     sender: { _id: userId, displayName, avatarUrl },
   },
   lastMessageAt: savedMessage.createdAt,
+  messageSequence: savedMessage.sequence,
   seenBy: [userId],
 });
 
@@ -112,6 +126,7 @@ export const updateMessageState = (state: ChatState, savedMessage: Message, conv
     outgoingMessages: clearConfirmedMessages(state.outgoingMessages, [savedMessage]),
     conversations: state.conversations.map((conversation) => {
       if (conversation._id !== convoId || conversation.lastMessage?._id === savedMessage._id ||
+          (conversation.messageSequence ?? 0) > (savedMessage.sequence ?? 0) ||
           (conversation.lastMessageAt ?? "") > savedMessage.createdAt) {
         return conversation;
       }
