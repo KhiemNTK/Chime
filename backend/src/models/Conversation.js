@@ -21,6 +21,8 @@ const requiredString = {
 const participantSchema = new Schema(
   {
     userId: requiredUserRef,
+    pushMuted: { type: Boolean },
+    lastReadSequence: { type: Number },
     joinedAt: {
       type: Date,
       default: Date.now,

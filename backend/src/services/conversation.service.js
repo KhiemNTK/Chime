@@ -61,7 +61,7 @@ const sidebarFields =
   'type group participants lastMessage lastMessageAt messageSequence seenBy createdAt updatedAt +directPairKey';
 const sidebarParticipants = {
   path: 'participants.userId',
-  select: 'displayName avatarUrl',
+  select: 'displayName avatarUrl username',
   transform: (user, id) => user ?? { _id: id },
 };
 
@@ -69,6 +69,7 @@ export const formatSidebarConversation = ({ directPairKey, ...conversation }) =>
   const participants = conversation.participants.map(({ userId, joinedAt }) => ({
     _id: userId._id,
     displayName: userId.displayName ?? '',
+    username: userId.username,
     avatarUrl: userId.avatarUrl ?? null,
     joinedAt,
   }));
@@ -274,7 +275,7 @@ export const getMessageContextService = async (conversationId, messageId, userId
 };
 
 export const markAsSeenService = async (conversationId, userId, lastMessageId) => {
-  const fields = 'participants.userId lastMessage._id seenBy unreadCounts';
+  const fields = 'participants.userId lastMessage._id messageSequence seenBy unreadCounts';
   const conversation = await Conversation.findById(conversationId).select(fields).lean();
 
   if (!conversation) {
@@ -309,7 +310,10 @@ export const markAsSeenService = async (conversationId, userId, lastMessageId) =
     },
     {
       $addToSet: { seenBy: userId },
-      $set: { [unreadPath]: 0 },
+      $set: {
+        [unreadPath]: 0,
+        'participants.$.lastReadSequence': conversation.messageSequence ?? 0,
+      },
     },
     { new: true },
   )

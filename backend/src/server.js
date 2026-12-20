@@ -14,6 +14,7 @@ import userRoute from '#app/routes/userRoute';
 import friendRoute from '#app/routes/friendRoute';
 import messageRoute from '#app/routes/messageRoute';
 import conversationRoute from '#app/routes/conversationRoute';
+import notificationRoute from '#app/routes/notificationRoute';
 import { protectedRoute } from '#app/middlewares/authMiddleware';
 import { app, io, server, startPresenceSync } from '#app/socket/index';
 import { configureMongoTransport } from '#app/socket/mongoTransport';
@@ -25,7 +26,11 @@ import Message from '#app/models/Message';
 import Session from '#app/models/Session';
 import AttachmentUpload from '#app/models/AttachmentUpload';
 import MessageOutbox from '#app/models/MessageOutbox';
+import PushSubscription from '#app/models/PushSubscription';
+import PushDelivery from '#app/models/PushDelivery';
 import { startMessageDispatcher } from '#app/services/messageOutbox.service';
+import { startPushDispatcher } from '#app/services/pushDelivery.service';
+import { pushConfig } from '#app/libs/webPush';
 import { migrateLegacyRefreshTokens } from '#app/services/session.service';
 
 const PORT = Number(process.env.PORT ?? 5001);
@@ -37,13 +42,14 @@ if (!Number.isSafeInteger(proxyHops) || proxyHops < 0) {
 if (proxyHops > 0) app.set('trust proxy', proxyHops);
 let stopDispatcher;
 let stopPresence;
+let stopPush;
 const lifecycle = configureLifecycle({
   app,
   io,
   checkDatabase,
   closeDatabase: async () => {
     stopPresence?.();
-    await stopDispatcher?.();
+    await Promise.all([stopDispatcher?.(), stopPush?.()]);
     await closeDatabase();
   },
 });
@@ -74,6 +80,7 @@ app.use('/api/users', userRoute);
 app.use('/api/friends', friendRoute);
 app.use('/api/messages', messageRoute);
 app.use('/api/conversations', conversationRoute);
+app.use('/api/notifications', notificationRoute);
 
 //Middleware Error Handler
 app.use(globalErrorHandler);
@@ -92,14 +99,24 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => shutdown(
 async function start() {
   await connectDB();
   await Promise.all(
-    [AttachmentUpload, Conversation, Friend, FriendRequest, Message, MessageOutbox, Session].map(
-      (model) => model.createIndexes(),
-    ),
+    [
+      AttachmentUpload,
+      Conversation,
+      Friend,
+      FriendRequest,
+      Message,
+      MessageOutbox,
+      PushSubscription,
+      PushDelivery,
+      Session,
+    ].map((model) => model.createIndexes()),
   );
   await migrateLegacyRefreshTokens();
   const socketEvents = await configureMongoTransport(io, mongoose.connection.db);
   if (lifecycle.stopping) return;
-  stopDispatcher = startMessageDispatcher(socketEvents);
+  const webPush = pushConfig();
+  stopDispatcher = startMessageDispatcher(socketEvents, { enablePush: !!webPush });
+  if (webPush) stopPush = startPushDispatcher(io, webPush);
   stopPresence = startPresenceSync();
 
   server.listen(PORT);

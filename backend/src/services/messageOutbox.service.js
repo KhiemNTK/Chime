@@ -5,10 +5,11 @@ import MessageOutbox from '#app/models/MessageOutbox';
 import { userRoom } from '#app/socket/conversationRooms';
 import { createSocketEventBatch } from '#app/socket/mongoTransport';
 import { buildNewMessageEvent, withReplyPreviews } from '#app/utils/messageHelper';
+import { enqueuePushDeliveries } from '#app/services/pushDelivery.service';
 
 const batchSize = 32;
 
-export const dispatchMessageBatch = async (collection) => {
+export const dispatchMessageBatch = async (collection, { enablePush = false } = {}) => {
   const pending = await MessageOutbox.find().select('_id').sort('_id').limit(batchSize).lean();
   if (!pending.length) return 0;
   const filter = { _id: { $in: pending.map(({ _id }) => _id) } };
@@ -56,13 +57,14 @@ export const dispatchMessageBatch = async (collection) => {
       }
 
       if (documents.length) await collection.insertMany(documents, { session });
+      if (enablePush) await enqueuePushDeliveries(batch, byConversation, byMessage, session);
       return batch.length;
     },
     { maxCommitTimeMS: 3000, writeConcern: { w: 'majority' } },
   );
 };
 
-export const startMessageDispatcher = (collection) => {
+export const startMessageDispatcher = (collection, options) => {
   let stopped = false;
   let timer;
   let task;
@@ -70,7 +72,7 @@ export const startMessageDispatcher = (collection) => {
   const run = async () => {
     let wait = 250;
     try {
-      const processed = await dispatchMessageBatch(collection);
+      const processed = await dispatchMessageBatch(collection, options);
       failures = 0;
       if (processed === batchSize) wait = 0;
     } catch (error) {

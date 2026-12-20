@@ -42,6 +42,7 @@ export const startPresenceSync = () => {
 
 io.on('connection', async (socket) => {
   const userId = socket.user._id.toString();
+  socket.data.userId = userId;
   await socket.join(userRoom(userId));
   if (!socket.connected) return;
 

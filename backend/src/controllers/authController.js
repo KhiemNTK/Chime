@@ -17,6 +17,7 @@ export const signIn = async (req, res) => {
     validatedData.username,
     validatedData.password,
   );
+  await authService.signOutService(req.cookies?.refreshToken);
 
   res.cookie('refreshToken', refreshToken, {
     ...getCookieOptions(),

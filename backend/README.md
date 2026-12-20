@@ -26,3 +26,10 @@ Set `AWS_REGION` and `S3_ATTACHMENTS_BUCKET` on the backend. The AWS SDK uses it
 
 - Replies reference a message within the same conversation. History and realtime events resolve the original preview from the current message, including a deletion notice when the original was removed.
 - Only the sender may edit or delete a message while they are a member of its conversation. PATCH and DELETE requests include the last known message revision. A stale edit that would overwrite newer text returns HTTP 409. Deletion preserves the message ID and order while clearing text and attachment access for everyone.
+
+## Browser notifications
+
+- To enable Web Push, run `npm exec -- web-push generate-vapid-keys` from `backend`. Set `WEB_PUSH_SUBJECT` to a `mailto:` contact and set `WEB_PUSH_PUBLIC_KEY` and `WEB_PUSH_PRIVATE_KEY` on every backend instance. Keep the private key server-side and keep the key pair stable across deployments. Leaving these options unset disables push. [Web Push library](https://github.com/web-push-libs/web-push)
+- Serve the frontend over HTTPS and make sure the frontend origin serves `push-worker.js`. Enable notifications from the account menu. Group chats can insert an `@username` mention from the composer. The bell in the chat header mutes both unread and mention notifications for that conversation. [Push API subscription](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)
+- Every newly published message can queue one delivery per subscribed device. Regular notifications require the recipient to be offline across the Socket.IO cluster. Mentions can notify online users if the message is still unread. The service checks membership, mute settings, the read sequence and the active device session before delivery. Lock-screen notifications contain a generic prompt and open the conversation in Chime.
+- The worker retries temporary provider failures and removes subscriptions when the provider returns HTTP 404 or 410. Deliveries expire after one hour. A stable push topic and notification tag reduce duplicate notifications if a provider response is lost and the request is retried.

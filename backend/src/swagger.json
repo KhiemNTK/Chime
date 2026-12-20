@@ -11,6 +11,58 @@
     }
   ],
   "paths": {
+    "/notifications/device": {
+      "get": {
+        "summary": "Get Web Push availability and subscription status for this session",
+        "tags": ["Notifications"],
+        "responses": { "200": { "description": "enabled, registered, and the public VAPID key when enabled" } }
+      },
+      "put": {
+        "summary": "Register this browser's push subscription",
+        "tags": ["Notifications"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["endpoint", "keys"],
+            "properties": {
+              "endpoint": { "type": "string", "format": "uri" },
+              "expirationTime": { "type": "number", "nullable": true },
+              "keys": { "type": "object", "required": ["p256dh", "auth"], "properties": {
+                "p256dh": { "type": "string" }, "auth": { "type": "string" }
+              } }
+            }
+          } } }
+        },
+        "responses": {
+          "204": { "description": "Subscription registered" },
+          "400": { "description": "Invalid or unsupported subscription" },
+          "401": { "description": "An active refresh session is required" },
+          "503": { "description": "Web Push is unavailable" }
+        }
+      },
+      "delete": {
+        "summary": "Disable Web Push for this browser session",
+        "tags": ["Notifications"],
+        "responses": { "204": { "description": "Subscription removed" } }
+      }
+    },
+    "/conversations/{conversationId}/notifications": {
+      "parameters": [{ "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "summary": "Get the signed-in participant's conversation mute setting",
+        "tags": ["Notifications"],
+        "responses": { "200": { "description": "Current muted setting" }, "404": { "description": "Conversation not available" } }
+      },
+      "patch": {
+        "summary": "Mute or unmute Web Push for this conversation",
+        "tags": ["Notifications"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["muted"], "properties": { "muted": { "type": "boolean" } }
+        } } } },
+        "responses": { "200": { "description": "Saved muted setting" }, "404": { "description": "Conversation not available" } }
+      }
+    },
     "/auth/signup": {
       "post": {
         "summary": "SignUp",

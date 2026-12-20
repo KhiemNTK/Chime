@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import test from 'node:test';
+import cookieParser from 'cookie-parser';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import Conversation from '#app/models/Conversation';
+import Message from '#app/models/Message';
+import MessageOutbox from '#app/models/MessageOutbox';
+import PushDelivery from '#app/models/PushDelivery';
+import PushSubscription from '#app/models/PushSubscription';
+import Session from '#app/models/Session';
+import User from '#app/models/User';
+import { protectedRoute } from '#app/middlewares/authMiddleware';
+import { globalErrorHandler } from '#app/middlewares/errorHandler';
+import conversationRoute from '#app/routes/conversationRoute';
+import messageRoute from '#app/routes/messageRoute';
+import notificationRoute from '#app/routes/notificationRoute';
+import { dispatchMessageBatch } from '#app/services/messageOutbox.service';
+import { dispatchPushBatch } from '#app/services/pushDelivery.service';
+import { hashRefreshToken } from '#app/services/session.service';
+
+const port = process.env.CHIME_TEST_MONGO_PORT;
+
+test(
+  'Web Push authenticates devices, suppresses online or read messages, and retries delivery',
+  { skip: !port },
+  async (t) => {
+    assert.match(port, /^\d+$/);
+    const database = `chime_push_${randomUUID().replaceAll('-', '')}`;
+    const secret = randomUUID();
+    process.env.ACCESS_TOKEN_SECRET = secret;
+    process.env.WEB_PUSH_SUBJECT = 'mailto:fixture@example.test';
+    process.env.WEB_PUSH_PUBLIC_KEY = 'synthetic-public-key';
+    process.env.WEB_PUSH_PRIVATE_KEY = 'synthetic-private-key';
+    await mongoose.connect(`mongodb://127.0.0.1:${port}/${database}?serverSelectionTimeoutMS=5000`);
+    t.after(async () => {
+      try {
+        if (mongoose.connection.db?.databaseName === database)
+          await mongoose.connection.dropDatabase();
+      } finally {
+        await mongoose.disconnect();
+      }
+    });
+    await Promise.all(
+      [Conversation, Message, MessageOutbox, PushDelivery, PushSubscription, Session, User].map(
+        (model) => model.init(),
+      ),
+    );
+
+    const users = await User.create(
+      ['sender', 'offline', 'online', 'mentioned', 'muted', 'expired', 'read', 'revoked'].map(
+        (name) => ({
+          username: name,
+          email: `${name}@example.test`,
+          displayName: name,
+          hashedPassword: 'fixture',
+        }),
+      ),
+    );
+    const group = await Conversation.create({
+      type: 'group',
+      group: { name: 'Push fixture', createdBy: users[0]._id },
+      participants: users.map(({ _id }) => ({ userId: _id })),
+    });
+    const accounts = await Promise.all(
+      users.map(async (user) => {
+        const refresh = randomBytes(64).toString('hex');
+        const session = await Session.create({
+          userId: user._id,
+          refreshToken: hashRefreshToken(refresh),
+          expiresAt: new Date(Date.now() + 600_000),
+        });
+        return { user, session, refresh };
+      }),
+    );
+    const app = express();
+    app.use(express.json(), cookieParser(), protectedRoute);
+    app.use('/notifications', notificationRoute);
+    app.use('/conversations', conversationRoute);
+    app.use('/messages', messageRoute);
+    app.use(globalErrorHandler);
+    const server = app.listen(0, '127.0.0.1');
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    await once(server, 'listening');
+
+    const call = (path, account, method = 'GET', body, cookie = account.refresh) =>
+      fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${jwt.sign({ userId: account.user._id }, secret)}`,
+          Cookie: `refreshToken=${cookie}`,
+          'Content-Type': 'application/json',
+        },
+        body: body && JSON.stringify(body),
+      });
+    const makeSubscription = ({ user }) => ({
+      endpoint: `https://fcm.googleapis.com/fcm/send/${user.username}`,
+      keys: {
+        p256dh: Buffer.concat([Buffer.from([4]), Buffer.alloc(64)]).toString('base64url'),
+        auth: Buffer.alloc(16).toString('base64url'),
+      },
+    });
+
+    const [sender, offline, online, mentioned, muted, expired, read, revoked] = accounts;
+    const device = '/notifications/device';
+    assert.equal(
+      (
+        await call(device, offline, 'PUT', {
+          ...makeSubscription(offline),
+          endpoint: 'https://127.0.0.1/push',
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (await call(device, offline, 'PUT', makeSubscription(offline), sender.refresh)).status,
+      401,
+    );
+    for (const account of accounts)
+      assert.equal((await call(device, account, 'PUT', makeSubscription(account))).status, 204);
+    const status = await call(device, offline);
+    assert.equal(status.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await status.json(), {
+      enabled: true,
+      registered: true,
+      publicKey: 'synthetic-public-key',
+    });
+
+    const conversation = `/conversations/${group.id}`;
+    assert.deepEqual(
+      await (await call(`${conversation}/notifications`, muted, 'PATCH', { muted: true })).json(),
+      { muted: true },
+    );
+    assert.deepEqual(await (await call(`${conversation}/notifications`, sender)).json(), {
+      muted: false,
+    });
+
+    const send = async (content) => {
+      const response = await call('/messages/group', sender, 'POST', {
+        conversationId: group.id,
+        content,
+        clientMessageId: randomUUID(),
+      });
+      assert.equal(response.status, 201);
+      return (await response.json()).message;
+    };
+    const bus = mongoose.connection.db.collection('push_test_socket_events');
+    await bus.createIndex({ createdAt: 1 });
+    const first = await send('Hi @MENTIONED, @muted and someone@online.example');
+    assert.equal(await dispatchMessageBatch(bus, { enablePush: true }), 1);
+    assert.equal(await dispatchMessageBatch(bus, { enablePush: true }), 0);
+    assert.equal(await PushDelivery.countDocuments(), 6);
+    assert.equal(await PushDelivery.exists({ subscriptionId: muted.session._id }), null);
+    assert.equal(
+      (await call(`${conversation}/seen`, read, 'PATCH', { lastMessageId: first._id })).status,
+      200,
+    );
+    await send('A newer unread message that never entered this push batch');
+    await Session.deleteOne({ _id: revoked.session._id });
+
+    const sent = [];
+    let transient = true;
+    const options = {
+      config: {},
+      onlineUsers: async () => new Set([String(online.user._id), String(mentioned.user._id)]),
+      deliver: async (subscription, payload) => {
+        if (subscription._id.equals(expired.session._id)) throw { statusCode: 410 };
+        if (subscription._id.equals(offline.session._id) && transient) {
+          transient = false;
+          throw { statusCode: 503, headers: { 'retry-after': '3' } };
+        }
+        sent.push({ userId: String(subscription.userId), payload });
+      },
+    };
+    await Promise.all([dispatchPushBatch(options), dispatchPushBatch(options)]);
+    assert.deepEqual(sent, [
+      {
+        userId: String(mentioned.user._id),
+        payload: { conversationId: group.id, messageId: first._id, mention: true },
+      },
+    ]);
+    assert.equal(await PushSubscription.exists({ _id: expired.session._id }), null);
+    const retry = await PushDelivery.findOne().lean();
+    assert.ok(retry.subscriptionId.equals(offline.session._id));
+    assert.equal(retry.attempts, 1);
+    assert.ok(retry.availableAt > new Date());
+    await PushDelivery.updateOne({ _id: retry._id }, { $set: { availableAt: new Date(0) } });
+    await dispatchPushBatch(options);
+    assert.equal(sent.at(-1).userId, String(offline.user._id));
+    assert.equal(sent.at(-1).payload.mention, false);
+    assert.equal(await PushDelivery.countDocuments(), 0);
+    assert.equal((await call(device, offline, 'DELETE')).status, 204);
+    assert.equal(await PushSubscription.exists({ _id: offline.session._id }), null);
+  },
+);

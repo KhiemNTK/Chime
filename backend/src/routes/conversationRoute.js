@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { downloadAttachment, startAttachmentUpload } from '#app/controllers/attachmentController';
 import {
@@ -14,6 +15,8 @@ import {
 } from '#app/controllers/conversationController';
 import { checkGroupFriendship } from '#app/middlewares/friendMiddleware';
 import { deleteMessage, editMessage } from '#app/controllers/messageController';
+import { getConversationMute, setConversationMute } from '#app/services/pushSubscription.service';
+import { objectIdSchema } from '#app/validations/conversation.validation';
 
 const router = Router();
 const limitUploads = rateLimit({
@@ -36,6 +39,17 @@ router.delete('/:conversationId/messages/:messageId', deleteMessage);
 router.post('/:conversationId/attachments', limitUploads, startAttachmentUpload);
 router.get('/:conversationId/messages/:messageId/attachment', downloadAttachment);
 router.patch('/:conversationId/seen', markAsSeen);
+router.get('/:conversationId/notifications', async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  return res
+    .set('Cache-Control', 'no-store')
+    .json(await getConversationMute(conversationId, req.user._id));
+});
+router.patch('/:conversationId/notifications', async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const { muted } = z.object({ muted: z.boolean() }).parse(req.body);
+  return res.json(await setConversationMute(conversationId, req.user._id, muted));
+});
 router.patch('/:conversationId/group', manageGroup);
 
 export default router;
