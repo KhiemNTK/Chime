@@ -9,6 +9,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { useSocketStore } from "@/stores/useSocketStore";
 import { lazy, Suspense, useEffect } from "react";
 import VoiceCallDialog from "@/components/chat/VoiceCallDialog";
+import { syncMessageOutbox } from "@/stores/useChatStore";
 
 const ModerationPage = lazy(() => import("@/pages/ModerationPage"));
 const FeedPage = lazy(() => import("@/pages/FeedPage"));
@@ -16,6 +17,7 @@ const FeedPage = lazy(() => import("@/pages/FeedPage"));
 function App() {
   const { isDark, setTheme } = useThemeStore();
   const { accessToken } = useAuthStore();
+  const userId = useAuthStore((state) => state.user?._id);
   const { connectSocket, disconnectSocket } = useSocketStore();
 
   useEffect(() => {
@@ -29,6 +31,14 @@ function App() {
 
     return () => disconnectSocket();
   }, [accessToken, connectSocket, disconnectSocket]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const sendQueued = () => { void syncMessageOutbox(true); };
+    sendQueued();
+    window.addEventListener("online", sendQueued);
+    return () => window.removeEventListener("online", sendQueued);
+  }, [accessToken, userId]);
 
   return (
     <>

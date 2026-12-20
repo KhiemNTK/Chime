@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { io, type Socket } from "socket.io-client";
 import { useAuthStore } from "./useAuthStore";
 import type { SocketState } from "@/types/store";
-import { useChatStore } from "./useChatStore";
+import { syncMessageOutbox, useChatStore } from "./useChatStore";
 import { bindVoiceCalls } from "./useVoiceCallStore";
 import { getMessageSyncAnchor } from "@/lib/chat.utils";
 import type { Conversation, GroupChange, Message, ReadReceipt } from "@/types/chat";
@@ -36,6 +36,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     socket.on("chat-ready", () => {
       void useChatStore.getState().syncAfterConnect(reconnectAnchor);
+      void syncMessageOutbox(true);
     });
 
     socket.on("disconnect", () => {

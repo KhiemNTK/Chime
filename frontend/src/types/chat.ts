@@ -125,6 +125,7 @@ export interface PendingMessage {
   file?: File;
   uploadProgress?: number;
   attachmentId?: string;
-  status: "sending" | "failed";
+  status: "saving" | "queued" | "sending" | "failed";
+  queuedAt?: number;
   error?: string;
 }

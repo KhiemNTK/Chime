@@ -71,3 +71,11 @@ export default defineConfig([
   },
 ])
 ```
+
+## Sending text offline
+
+Open a conversation while signed in before going offline. In a production build on HTTPS or localhost, Chime's service worker caches the app shell, so the last open conversation can reopen offline after the worker has installed. The shell cache contains static frontend assets. Chime does not cache API responses or full message history there.
+
+Text and text replies go into an IndexedDB queue scoped to the signed-in account. The queue survives reloads. An open Chime tab sends it in order once the browser has a connection and Chime has verified the session. Retries use the original `clientMessageId` and the existing server-side duplicate protection. Temporary failures retry with increasing delays. Other errors show Retry and Dismiss.
+
+Attachments still require a connection. Signing out clears the account's queue from the browser. The first load of the app needs a connection.

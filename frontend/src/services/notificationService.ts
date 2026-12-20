@@ -1,4 +1,5 @@
 import api from "@/lib/axios";
+import { registerChimeWorker } from "@/lib/serviceWorker";
 
 type PushStatus =
   | { enabled: false; registered: false }
@@ -25,9 +26,7 @@ export const notificationService = {
   },
 
   async prepareWorker() {
-    const registration = await navigator.serviceWorker.register(
-      `${import.meta.env.BASE_URL}push-worker.js`,
-    );
+    const registration = await registerChimeWorker();
     return registration.active ? registration : navigator.serviceWorker.ready;
   },
 

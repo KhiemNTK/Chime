@@ -2,6 +2,7 @@ import ChatWindowLayout from "@/components/chat/ChatWindowLayout";
 import { AppSidebar } from "@/components/sidebar/app-sidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useChatStore } from "@/stores/useChatStore";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { chatService } from "@/services/chatService";
 import { useEffect } from "react";
 import { useSearchParams } from "react-router";
@@ -9,12 +10,14 @@ import { toast } from "sonner";
 export const ChatAppPage = () => {
   const fetchConversations = useChatStore((state) => state.fetchConversations);
   const openConversation = useChatStore((state) => state.openConversation);
+  const accessToken = useAuthStore((state) => state.accessToken);
+  const offlineSession = useAuthStore((state) => state.offlineSession);
   const [searchParams, setSearchParams] = useSearchParams();
   const conversationId = searchParams.get("conversation");
 
   useEffect(() => {
-    void fetchConversations();
-  }, [fetchConversations]);
+    if (accessToken) void fetchConversations();
+  }, [accessToken, fetchConversations]);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;
@@ -30,6 +33,11 @@ export const ChatAppPage = () => {
 
   useEffect(() => {
     if (!conversationId || !/^[a-f0-9]{24}$/.test(conversationId)) return;
+    if (!accessToken) {
+      const cached = useChatStore.getState().conversations.find(({ _id }) => _id === conversationId);
+      if (cached) openConversation(cached);
+      return;
+    }
     let active = true;
     void chatService.fetchConversation(conversationId).then((conversation) => {
       if (active) openConversation(conversation);
@@ -43,14 +51,21 @@ export const ChatAppPage = () => {
       }, { replace: true });
     });
     return () => { active = false; };
-  }, [conversationId, openConversation, setSearchParams]);
+  }, [accessToken, conversationId, openConversation, setSearchParams]);
 
   return (
     <SidebarProvider>
       <AppSidebar />
 
-      <div className="flex h-screen w-full p-2">
-        <ChatWindowLayout />
+      <div className="flex h-screen min-w-0 w-full flex-col p-2">
+        {offlineSession && (
+          <p role="status" className="mb-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+            Offline. New text messages will be sent when Chime reconnects.
+          </p>
+        )}
+        <div className="flex min-h-0 flex-1">
+          <ChatWindowLayout />
+        </div>
       </div>
     </SidebarProvider>
   );

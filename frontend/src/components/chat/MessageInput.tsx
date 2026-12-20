@@ -53,7 +53,7 @@ const MessageInput = ({
       onSubmit={(event) => {
         event.preventDefault();
         if ((!value.trim() && !file) || replyingTo?.deletedAt) return;
-        queueMessage(selectedConvo, value, file, replyId);
+        if (!queueMessage(selectedConvo, value, file, replyId)) return;
         setValue("");
         setFile(undefined);
         setFileError("");

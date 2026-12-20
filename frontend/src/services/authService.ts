@@ -36,17 +36,17 @@ export const authService = {
   },
 
   //user info method
-  fetchMe: async () => {
+  fetchMe: async (accessToken: string) => {
     const res = await api.get(
       "/users/me",
-      { withCredentials: true }
+      { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 8000 }
     );
     return res.data.user;
   },
 
   //refresh token method
   refresh: async () => {
-    const res = await api.post("/auth/refresh");
+    const res = await api.post("/auth/refresh", undefined, { timeout: 8000 });
     return res.data.accessToken;
   }
 };

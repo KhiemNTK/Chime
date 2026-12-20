@@ -6,7 +6,7 @@ export interface AuthState {
   user: User | null;
   loading: boolean;
 
-  setAccessToken: (accessToken: string) => void;
+  offlineSession: boolean;
   clearState: () => void;
   signUp: (
     username: string,
@@ -19,8 +19,6 @@ export interface AuthState {
   signIn: (username: string, password: string) => Promise<void>;
 
   signOut: () => Promise<void>;
-
-  fetchMe: () => Promise<void>;
 
   refresh: () => Promise<void>;
 }
@@ -62,7 +60,7 @@ export interface ChatState {
   syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
   applyReadReceipt: (receipt: ReadReceipt) => void;
-  queueMessage: (conversation: Conversation, content: string, file?: File, replyToId?: string) => void;
+  queueMessage: (conversation: Conversation, content: string, file?: File, replyToId?: string) => boolean;
   retryMessage: (clientMessageId: string) => void;
   dismissFailedMessage: (clientMessageId: string) => void;
   addMessage: (message: Message) => Promise<void>;

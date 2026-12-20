@@ -1,48 +1,36 @@
 import { useAuthStore } from "@/stores/useAuthStore";
-import axios from "axios";
+import axios, { type AxiosError, type InternalAxiosRequestConfig } from "axios";
+
+type SessionRequest = InternalAxiosRequestConfig & { sender?: string; refreshed?: boolean };
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL, // Set base URL based on environment
-  withCredentials: true, // Enable sending cookies with requests to server
+  baseURL: import.meta.env.VITE_API_URL,
+  withCredentials: true,
 });
 
-//add a request interceptor to include auth token if available
-api.interceptors.request.use((config) => {
-  const { accessToken } = useAuthStore.getState(); //get accessToken from store and doesn't subscribe to changes;
-  if (accessToken) {
-    config.headers.Authorization = `Bearer ${accessToken}`;
+api.interceptors.request.use((request: SessionRequest) => {
+  const { accessToken, user } = useAuthStore.getState();
+  request.sender ??= user?._id;
+  if (accessToken && !request.headers.has("Authorization")) {
+    request.headers.set("Authorization", `Bearer ${accessToken}`);
   }
-  return config;
+  return request;
+}, undefined, { synchronous: true });
+
+api.interceptors.response.use(undefined, async (error: AxiosError<{ message?: string }>) => {
+  const request: SessionRequest | undefined = error.config;
+  if (!request?.sender || request.refreshed || request.url === "/users/me" ||
+      error.response?.status !== 403 || error.response.data?.message !== "Invalid token") {
+    throw error;
+  }
+  const before = useAuthStore.getState();
+  if (before.user?._id !== request.sender) throw error;
+  request.refreshed = true;
+  if (request.headers.get("Authorization") === `Bearer ${before.accessToken}`) await before.refresh();
+  const { accessToken, user } = useAuthStore.getState();
+  if (!accessToken || user?._id !== request.sender) throw error;
+  request.headers.set("Authorization", `Bearer ${accessToken}`);
+  return api(request);
 });
-//auto get refresh api when access token expired
-api.interceptors.response.use(
-  (res) => res,
-  async (error) => {
-    const originalRequest = error.config;
-
-    //api does not need to check
-    const authPaths = ["/auth/signin", "/auth/signup", "/auth/refresh"];
-    if (authPaths.some((path) => originalRequest.url.includes(path))) {
-      return Promise.reject(error);
-    }
-
-    originalRequest._retryCount = originalRequest._retryCount || 0;
-    if (error.response?.status === 403 && originalRequest._retryCount < 1) {
-      originalRequest._retryCount += 1; //limit retries to 4 times
-      try {
-        const res = await api.post('/auth/refresh', { withCredentials: true });
-        const newAccessToken = res.data.accessToken;
-
-        useAuthStore.getState().setAccessToken(newAccessToken);
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-        return api(originalRequest); //retry original request with new token
-      } catch (refreshError) {
-        useAuthStore.getState().clearState();
-        return Promise.reject(refreshError);
-      }
-    }
-    return Promise.reject(error);
-  }
-);
 
 export default api;

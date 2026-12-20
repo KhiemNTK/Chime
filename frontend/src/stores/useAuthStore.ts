@@ -5,6 +5,12 @@ import type { AuthState } from "@/types/store";
 import { persist } from "zustand/middleware";
 import { useThemeStore } from "./useThemeStore";
 import { useChatStore } from "./useChatStore";
+import { isTemporaryHttpError } from "@/lib/httpErrors";
+import { messageOutbox } from "@/lib/messageOutbox";
+
+let sessionGeneration = 0;
+let refreshRequest: Promise<void> | undefined;
+const signOutKey = "chime-signed-out";
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -13,13 +19,13 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       loading: false,
 
-      setAccessToken: (accessToken: string) => {
-        set({ accessToken });
-      },
+      offlineSession: false,
       clearState: () => {
-        set({ accessToken: null, user: null, loading: false });
+        sessionGeneration++;
+        refreshRequest = undefined;
+        set({ accessToken: null, user: null, loading: false, offlineSession: false });
         useChatStore.getState().reset();
-        localStorage.clear();
+        useChatStore.persist.clearStorage();
         sessionStorage.clear();
       },
 
@@ -47,12 +53,11 @@ export const useAuthStore = create<AuthState>()(
         try {
           get().clearState();
           set({ loading: true });
-          localStorage.clear();
 
           const { accessToken } = await authService.signIn(username, password);
-          get().setAccessToken(accessToken);
-
-          await get().fetchMe();
+          const user = await authService.fetchMe(accessToken);
+          localStorage.removeItem(signOutKey);
+          set({ accessToken, user });
           toast.success("Signed in successfully!");
         } catch (error) {
           console.error(error);
@@ -63,9 +68,14 @@ export const useAuthStore = create<AuthState>()(
       },
 
       signOut: async () => {
+        const userId = get().user?._id;
         try {
           useThemeStore.getState().setTheme(false);
           get().clearState();
+          localStorage.setItem(signOutKey, "1");
+          if (userId) {
+            await messageOutbox.clear(userId).catch(() => toast.error("Could not clear queued messages from this device."));
+          }
           await authService.signOut();
           toast.success("Signed out successfully!");
         } catch (error) {
@@ -74,38 +84,48 @@ export const useAuthStore = create<AuthState>()(
         }
       },
 
-      fetchMe: async () => {
-        try {
-          set({ loading: true });
-          const user = await authService.fetchMe();
-
-          set({ user });
-        } catch (error) {
-          console.error(error);
-          set({ user: null, accessToken: null });
-          toast.error("Error fetching user! Please try again.");
-        } finally {
-          set({ loading: false });
+      refresh: () => {
+        if (refreshRequest) return refreshRequest;
+        if (localStorage.getItem(signOutKey)) return Promise.resolve();
+        const generation = sessionGeneration;
+        const openOffline = (userId: string) => {
+          useChatStore.setState(({ conversations, activeConversationId }) => {
+            const accessible = conversations.filter(({ participants }) =>
+              participants.some(({ _id }) => _id === userId),
+            );
+            return {
+              conversations: accessible,
+              activeConversationId: accessible.some(({ _id }) => _id === activeConversationId)
+                ? activeConversationId : null,
+            };
+          });
+          set({ accessToken: null, offlineSession: true });
+        };
+        const cachedUser = get().user;
+        if (cachedUser && !navigator.onLine) {
+          openOffline(cachedUser._id);
+          return Promise.resolve();
         }
-      },
-
-      refresh: async () => {
-        try {
-          set({ loading: true });
-          const { user, fetchMe, setAccessToken } = get(); // get current user from store
-          const accessToken = await authService.refresh();
-          setAccessToken(accessToken);
-
-          if (!user) {
-            await fetchMe();
+        refreshRequest = (async () => {
+          try {
+            const accessToken = await authService.refresh();
+            const user = await authService.fetchMe(accessToken);
+            if (generation !== sessionGeneration) return;
+            if (get().user?._id !== user._id) useChatStore.getState().reset();
+            set({ accessToken, user, offlineSession: false });
+          } catch (error) {
+            if (generation !== sessionGeneration) return;
+            if (isTemporaryHttpError(error) && cachedUser) {
+              openOffline(cachedUser._id);
+            } else {
+              get().clearState();
+            }
+            throw error;
+          } finally {
+            if (generation === sessionGeneration) refreshRequest = undefined;
           }
-        } catch (error) {
-          console.error(error);
-          //toast.error("Session expired! Please sign in again.");
-          get().clearState();
-        } finally {
-          set({ loading: false });
-        }
+        })();
+        return refreshRequest;
       },
     }),
     {

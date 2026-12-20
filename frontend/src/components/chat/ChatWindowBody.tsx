@@ -121,6 +121,10 @@ const ChatWindowBody = ({ onReply, onOpenContext }: {
                       ? `Uploading… ${message.uploadProgress ?? 0}%`
                       : "Sending…"}
                   </span>
+                ) : message.status === "saving" || message.status === "queued" ? (
+                  <span role="status" className="text-xs text-muted-foreground">
+                    {message.status === "saving" ? "Saving on this device…" : "Queued for delivery"}
+                  </span>
                 ) : (
                   <>
                     <span className="text-right text-xs text-destructive">{message.error ?? "Failed to send"}</span>
