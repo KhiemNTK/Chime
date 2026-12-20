@@ -666,9 +666,9 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       caseTest.after(() => new Promise((resolve) => http.close(resolve)));
       await once(http, 'listening');
 
-      const call = async (path, userId, body) => {
+      const call = async (path, userId, body, method = body ? 'POST' : 'GET') => {
         const response = await fetch(`http://127.0.0.1:${http.address().port}${path}`, {
-          method: body ? 'POST' : 'GET',
+          method,
           headers: {
             Authorization: `Bearer ${jwt.sign({ userId }, secret)}`,
             ...(body && { 'Content-Type': 'application/json' }),
@@ -757,6 +757,29 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
         { $pull: { participants: { userId: second } } },
       );
       assert.equal((await call(attachment, second)).status, 403);
+
+      const messagePath = `${base}/messages/${sent.data.message._id}`;
+      const deleted = await call(messagePath, first, { revision: 0 }, 'DELETE');
+      assert.equal(deleted.status, 200);
+      assert.equal(deleted.data.message.attachment, undefined);
+      assert.equal(deleted.data.message.deletedAttachmentId, undefined);
+      assert.equal(deleted.data.message.sendFingerprint, undefined);
+      assert.equal((await call(attachment, first)).status, 404);
+      assert.equal(
+        (await Conversation.findById(conversation._id)).lastMessage.content,
+        'Message deleted',
+      );
+      const stored = await Message.findById(sent.data.message._id)
+        .select('_id deletedAttachmentId')
+        .lean();
+      assert.equal(String(stored.deletedAttachmentId), attachmentId);
+      assert.equal((await call('/messages/group', first, body)).status, 200);
+      const rejected = await call('/messages/group', first, {
+        conversationId: String(conversation._id),
+        content: 'Reply to deleted original',
+        replyToId: sent.data.message._id,
+      });
+      assert.equal(rejected.status, 404);
     },
   );
 

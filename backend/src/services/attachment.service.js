@@ -70,7 +70,7 @@ export const consumeAttachment = async (upload, session) => {
 
 export const getAttachmentUrl = async (conversationId, messageId, userId, preview) => {
   await requireConversationMember(conversationId, userId);
-  const message = await Message.findOne({ _id: messageId, conversationId })
+  const message = await Message.findOne({ _id: messageId, conversationId, deletedAt: null })
     .select('attachment')
     .lean();
   if (!message?.attachment) throw new HttpError(404, 'Attachment not found');

@@ -126,14 +126,19 @@ test(
     const live = await connect(right, receiver, seen);
     await connect(right, outsider, foreign);
 
-    const send = async (backend, content, clientMessageId) => {
+    const send = async (backend, content, clientMessageId, replyToId) => {
       const response = await fetch(`${backend.address}/api/messages/group`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${tokenFor(sender)}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ conversationId: conversation.id, content, clientMessageId }),
+        body: JSON.stringify({
+          conversationId: conversation.id,
+          content,
+          clientMessageId,
+          replyToId,
+        }),
       });
       const data = await response.json();
       assert.ok([200, 201].includes(response.status), JSON.stringify(data));
@@ -168,7 +173,7 @@ test(
     for (let index = 0; index < 5; index++) await send(right, `offline ${index}`, randomUUID());
     const replacement = await startBackend(cwd, databaseUrl, secret, children);
     const reconnected = [];
-    await connect(replacement, receiver, reconnected);
+    const receiving = await connect(replacement, receiver, reconnected);
     const history = await fetch(
       `${replacement.address}/api/conversations/${conversation.id}/messages`,
       {
@@ -187,6 +192,68 @@ test(
       () => reconnected.some(({ _id }) => _id === after.message._id),
       'live delivery to the replacement',
     );
+
+    const replies = await send(right, 'Reply across nodes', randomUUID(), first.message._id);
+    assert.equal(replies.message.replyTo.preview, 'cross-instance');
+    await waitFor(
+      () =>
+        reconnected.some(
+          ({ _id, replyTo }) => _id === replies.message._id && replyTo?._id === first.message._id,
+        ),
+      'live reply with its original',
+    );
+    const changes = [];
+    receiving.on('message-updated', ({ message }) => changes.push(message));
+    const original = `${right.address}/api/conversations/${conversation.id}/messages/${first.message._id}`;
+    const mutate = (method, user, body) =>
+      fetch(original, {
+        method,
+        headers: { Authorization: `Bearer ${tokenFor(user)}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    assert.equal(
+      (await mutate('PATCH', receiver, { content: 'Foreign edit', revision: 0 })).status,
+      403,
+    );
+    assert.equal(
+      (await mutate('PATCH', sender, { content: 'Updated original', revision: 0 })).status,
+      200,
+    );
+    await waitFor(
+      () =>
+        changes.some(({ content, revision }) => content === 'Updated original' && revision === 1),
+      'edit delivered across instances',
+    );
+    assert.equal(
+      (await mutate('PATCH', sender, { content: 'Stale edit', revision: 0 })).status,
+      409,
+    );
+    assert.equal((await mutate('DELETE', sender, { revision: 1 })).status, 200);
+    assert.equal((await mutate('DELETE', sender, { revision: 1 })).status, 200);
+    await waitFor(
+      () => changes.some(({ deletedAt, revision }) => deletedAt && revision === 2),
+      'delete delivered across instances',
+    );
+    const replay = await send(right, 'cross-instance', repeated);
+    assert.equal(replay.status, 200);
+    assert.ok(replay.message.deletedAt);
+    assert.equal(replay.message.content, '');
+    assert.equal(replay.message.sendFingerprint, undefined);
+    const context = await fetch(`${original}/context`, {
+      headers: { Authorization: `Bearer ${tokenFor(receiver)}` },
+    });
+    assert.equal(context.status, 200);
+    const latestHistory = await fetch(
+      `${right.address}/api/conversations/${conversation.id}/messages`,
+      {
+        headers: { Authorization: `Bearer ${tokenFor(receiver)}` },
+      },
+    );
+    const reply = (await latestHistory.json()).messages.find(
+      ({ _id }) => _id === replies.message._id,
+    );
+    assert.equal(reply.replyTo.preview, 'Message deleted');
+    assert.equal(reply.replyTo.revision, 2);
     t.diagnostic(
       '11 live before/after process stop, 5 recovered from history, 1 live after reconnect',
     );

@@ -4,7 +4,7 @@ import Message from '#app/models/Message';
 import MessageOutbox from '#app/models/MessageOutbox';
 import { userRoom } from '#app/socket/conversationRooms';
 import { createSocketEventBatch } from '#app/socket/mongoTransport';
-import { buildNewMessageEvent } from '#app/utils/messageHelper';
+import { buildNewMessageEvent, withReplyPreviews } from '#app/utils/messageHelper';
 
 const batchSize = 32;
 
@@ -26,7 +26,14 @@ export const dispatchMessageBatch = async (collection) => {
         .select('participants lastMessage lastMessageAt messageSequence seenBy unreadCounts')
         .session(session)
         .lean();
-      const messages = await Message.find(filter).session(session).lean();
+      const messages = await withReplyPreviews(
+        await Message.find({
+          _id: { $in: batch.map((event) => event.messageId ?? event._id) },
+        })
+          .session(session)
+          .lean(),
+        session,
+      );
       const byConversation = new Map(
         conversations.map((conversation) => [String(conversation._id), conversation]),
       );
@@ -35,7 +42,7 @@ export const dispatchMessageBatch = async (collection) => {
 
       for (const event of batch) {
         const conversation = byConversation.get(String(event.conversationId));
-        const message = byMessage.get(String(event._id));
+        const message = byMessage.get(String(event.messageId ?? event._id));
         if (!conversation || !message) continue;
         const recipients = new Set(event.recipients.map(String));
         const rooms = conversation.participants
@@ -43,7 +50,9 @@ export const dispatchMessageBatch = async (collection) => {
           .filter((userId) => recipients.has(userId))
           .map(userRoom);
         if (rooms.length)
-          emitter.to(rooms).emit('new-message', buildNewMessageEvent(conversation, message));
+          emitter
+            .to(rooms)
+            .emit(event.kind ?? 'new-message', buildNewMessageEvent(conversation, message));
       }
 
       if (documents.length) await collection.insertMany(documents, { session });

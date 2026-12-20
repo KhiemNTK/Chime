@@ -3,7 +3,11 @@ import Message from '#app/models/Message';
 import { io } from '#app/socket/index';
 import { emitToConversationParticipants } from '#app/socket/conversationRooms';
 import { HttpError } from '#app/services/auth.service';
-import { formatLastMessage, normalizeUnreadCounts } from '#app/utils/messageHelper';
+import {
+  formatLastMessage,
+  normalizeUnreadCounts,
+  withReplyPreviews,
+} from '#app/utils/messageHelper';
 import {
   getOrCreateDirectConversation,
   requireDirectFriendship,
@@ -198,7 +202,7 @@ const getMessageAnchor = async (conversationId, messageId, fields) => {
 
 const formatMessages = async (messages) => {
   await Message.populate(messages, messageSender);
-  return messages.map(formatMessage);
+  return (await withReplyPreviews(messages)).map(formatMessage);
 };
 
 export const getMessagesService = async (conversationId, limit, cursor, userId) => {
@@ -237,6 +241,7 @@ export const searchMessagesService = async (conversationId, userId, { q, cursor 
     .join(' ');
   const query = {
     conversationId,
+    deletedAt: null,
     $text: { $search: `"${words}"` },
     ...(cursor && messagesBefore(await getMessageAnchor(conversationId, cursor, 'sequence'))),
   };

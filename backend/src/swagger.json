@@ -312,6 +312,7 @@
                     "description": "Reuse the same ID when retrying a send"
                   },
                   "attachmentId": { "type": "string", "description": "Completed upload for this conversation and clientMessageId" },
+                  "replyToId": { "type": "string", "description": "Original message ID in this conversation" },
                   "content": {
                     "type": "string"
                   }
@@ -482,6 +483,39 @@
         }
       }
     },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "parameters": [
+        { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } },
+        { "name": "messageId", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "patch": {
+        "summary": "Edit a message as its sender",
+        "tags": ["Messages"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["content", "revision"],
+          "properties": { "content": { "type": "string", "minLength": 1, "maxLength": 2000 }, "revision": { "type": "integer", "minimum": 0 } }
+        } } } },
+        "responses": {
+          "200": { "description": "Updated message with its revision" },
+          "403": { "description": "Only the sender can edit this message" },
+          "404": { "description": "Message or conversation not found" },
+          "409": { "description": "Message was deleted or the revision is stale" }
+        }
+      },
+      "delete": {
+        "summary": "Delete a message for everyone as its sender",
+        "tags": ["Messages"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["revision"], "properties": { "revision": { "type": "integer", "minimum": 0 } }
+        } } } },
+        "responses": {
+          "200": { "description": "The deleted message keeps its ID and ordering information" },
+          "403": { "description": "Only the sender can delete this message" },
+          "404": { "description": "Message or conversation not found" },
+          "409": { "description": "Message revision is stale" }
+        }
+      }
+    },
     "/conversations/{conversationId}/messages/{messageId}/context": {
       "get": {
         "summary": "Load a window of messages around a selected result",
@@ -589,6 +623,7 @@
                     "description": "Reuse the same ID when retrying a send"
                   },
                   "attachmentId": { "type": "string", "description": "Completed upload for this conversation and clientMessageId" },
+                  "replyToId": { "type": "string", "description": "Original message ID in this conversation" },
                   "content": {
                     "type": "string"
                   }

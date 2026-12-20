@@ -50,6 +50,7 @@ const groupSchema = new Schema(
 const lastMessageSchema = new Schema(
   {
     _id: { type: String },
+    revision: { type: Number },
     content: requiredString,
     senderId: userRef,
     createdAt: {
@@ -82,6 +83,7 @@ const conversationSchema = new Schema(
       default: null,
     },
     messageSequence: { type: Number },
+    messageMutationVersion: { type: Number, select: false },
     seenBy: [userRef],
     lastMessage: {
       type: lastMessageSchema,

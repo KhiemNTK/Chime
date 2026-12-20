@@ -25,11 +25,17 @@ const messageSchema = new Schema(
       index: true,
     },
     clientMessageId: { type: String },
+    sendFingerprint: { type: String, select: false },
     sequence: { type: Number },
+    replyToId: { type: ObjectId },
+    revision: { type: Number },
+    editedAt: { type: Date },
+    deletedAt: { type: Date },
+    deletedAttachmentId: { type: ObjectId, select: false },
     content: {
       type: String,
       required() {
-        return !this.attachment;
+        return !this.attachment && !this.deletedAt;
       },
       trim: true,
     },
@@ -45,6 +51,13 @@ const messageSchema = new Schema(
 
 // Compound index for efficient message pagination within a conversation
 messageSchema.index({ conversationId: 1, sequence: -1, _id: -1 });
+messageSchema.index(
+  { deletedAt: 1 },
+  {
+    name: 'deleted_attachments',
+    partialFilterExpression: { deletedAttachmentId: { $exists: true } },
+  },
+);
 messageSchema.index(
   { conversationId: 1, content: 'text' },
   { name: 'conversation_message_search', default_language: 'none' },

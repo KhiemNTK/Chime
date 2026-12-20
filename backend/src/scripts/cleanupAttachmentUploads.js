@@ -2,6 +2,22 @@ import 'dotenv/config';
 import { closeDatabase, connectDB } from '#app/libs/db';
 import { deleteUpload } from '#app/libs/attachmentStorage';
 import AttachmentUpload from '#app/models/AttachmentUpload';
+import Message from '#app/models/Message';
+
+const removeAttachments = async (candidates, clear) => {
+  let cleaned = 0;
+  for (const { _id, deletedAttachmentId = _id } of candidates) {
+    try {
+      await deleteUpload(deletedAttachmentId);
+      await clear(_id, deletedAttachmentId);
+      cleaned++;
+    } catch (error) {
+      console.error(`Attachment cleanup failed for ${deletedAttachmentId}: ${error.name}`);
+      process.exitCode = 1;
+    }
+  }
+  return cleaned;
+};
 
 try {
   await connectDB();
@@ -12,18 +28,27 @@ try {
     .sort({ expiresAt: 1 })
     .limit(500)
     .lean();
-  let cleaned = 0;
-  for (const { _id } of uploads) {
-    try {
-      await deleteUpload(_id);
-      await AttachmentUpload.deleteOne({ _id, expiresAt: expired });
-      cleaned++;
-    } catch (error) {
-      console.error(`Attachment cleanup failed for ${_id}: ${error.name}`);
-      process.exitCode = 1;
-    }
-  }
+  const cleaned = await removeAttachments(uploads, (_id) =>
+    AttachmentUpload.deleteOne({ _id, expiresAt: expired }),
+  );
   console.log(`Cleaned ${cleaned} of ${uploads.length} expired attachment uploads`);
+
+  const deletedMessages = await Message.find({
+    deletedAt: expired,
+    deletedAttachmentId: { $exists: true },
+  })
+    .select('_id deletedAttachmentId')
+    .sort({ deletedAt: 1 })
+    .limit(500)
+    .lean();
+  const purged = await removeAttachments(deletedMessages, (_id, deletedAttachmentId) =>
+    Message.updateOne(
+      { _id, deletedAttachmentId },
+      { $unset: { deletedAttachmentId: 1 } },
+      { timestamps: false },
+    ),
+  );
+  console.log(`Cleaned ${purged} of ${deletedMessages.length} deleted message attachments`);
 } finally {
   await closeDatabase();
 }
