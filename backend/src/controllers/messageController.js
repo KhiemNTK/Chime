@@ -11,12 +11,19 @@ import {
 import { objectIdSchema } from '#app/validations/conversation.validation';
 import { clientMessageIdSchema } from '#app/validations/attachment.validation';
 import { consumeAttachment, prepareAttachment } from '#app/services/attachment.service';
-import { processMessageCreation } from '#app/utils/messageHelper';
+import {
+  messageSendFingerprint,
+  processMessageCreation,
+  publicMessage,
+  withReplyPreviews,
+} from '#app/utils/messageHelper';
+import { mutateMessage } from '#app/services/messageMutation.service';
 
 const messageFields = {
   content: z.string().trim().max(2000, 'Message is too long').default(''),
   clientMessageId: clientMessageIdSchema.optional(),
   attachmentId: objectIdSchema.optional(),
+  replyToId: objectIdSchema.optional(),
 };
 const hasContent = ({ content, attachmentId }) => !!(content || attachmentId);
 const canAttach = ({ attachmentId, conversationId, clientMessageId }) =>
@@ -31,6 +38,10 @@ const directMessageSchema = z
     message: 'Recipient ID or Conversation ID is required',
   })
   .refine(hasContent, 'Enter a message or attach a file')
+  .refine(
+    ({ replyToId, conversationId }) => !replyToId || !!conversationId,
+    'Replies require a conversation ID',
+  )
   .refine(canAttach, 'Attachments require a conversation ID and client message ID');
 const groupMessageSchema = z
   .object({ ...messageFields, conversationId: objectIdSchema })
@@ -53,7 +64,7 @@ const findConversationForSender = async (conversationId, type, senderId, session
 const sendMessage = async (
   res,
   senderId,
-  { content, clientMessageId, attachmentId, conversationId },
+  { content, clientMessageId, attachmentId, conversationId, replyToId },
   resolveConversation,
 ) => {
   const upload =
@@ -69,12 +80,18 @@ const sendMessage = async (
               conversationId: conversation._id,
               senderId,
               clientMessageId,
-            }).session(session);
+            })
+              .select('+sendFingerprint')
+              .session(session);
             if (existing) {
-              if (
-                existing.content !== content ||
-                existing.attachment?._id.toString() !== attachmentId
-              ) {
+              const savedFingerprint =
+                existing.sendFingerprint ??
+                messageSendFingerprint(
+                  existing.content,
+                  existing.attachment?._id,
+                  existing.replyToId,
+                );
+              if (savedFingerprint !== messageSendFingerprint(content, attachmentId, replyToId)) {
                 throw new HttpError(
                   409,
                   'This message ID has already been used for different content',
@@ -82,6 +99,16 @@ const sendMessage = async (
               }
               return { message: existing, created: false };
             }
+          }
+          if (
+            replyToId &&
+            !(await Message.exists({
+              _id: replyToId,
+              conversationId: conversation._id,
+              deletedAt: null,
+            }).session(session))
+          ) {
+            throw new HttpError(404, 'The original message is unavailable');
           }
           const attachment = attachmentId ? await consumeAttachment(upload, session) : undefined;
           return processMessageCreation(
@@ -91,6 +118,7 @@ const sendMessage = async (
             session,
             clientMessageId,
             attachment,
+            replyToId,
           );
         },
         { writeConcern: { w: 'majority' } },
@@ -101,8 +129,29 @@ const sendMessage = async (
     if (error.code !== 11000 || !error.keyPattern?.clientMessageId) throw error;
     return save();
   });
-  return res.status(created ? 201 : 200).json({ message });
+  const [data] = await withReplyPreviews([publicMessage(message)]);
+  return res.status(created ? 201 : 200).json({ message: data });
 };
+
+const revision = z
+  .number()
+  .int()
+  .min(0)
+  .max(Number.MAX_SAFE_INTEGER - 1);
+const editMessageSchema = z.object({ content: z.string().trim().min(1).max(2000), revision });
+const deleteMessageSchema = z.object({ revision });
+
+const changeMessage = (schema) => async (req, res) => {
+  const conversationId = objectIdSchema.parse(req.params.conversationId);
+  const messageId = objectIdSchema.parse(req.params.messageId);
+  const change = schema.parse(req.body);
+  return res.json({
+    message: await mutateMessage(conversationId, messageId, req.user._id, change),
+  });
+};
+
+export const editMessage = changeMessage(editMessageSchema);
+export const deleteMessage = changeMessage(deleteMessageSchema);
 
 export const sendDirectMessage = async (req, res) => {
   const { recipientId, conversationId, ...message } = directMessageSchema.parse(req.body);
