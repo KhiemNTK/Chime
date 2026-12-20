@@ -178,7 +178,7 @@ function MessageSearch({
                       </time>
                     </span>
                     <span className="line-clamp-2 break-words text-sm text-muted-foreground">
-                      {message.content}
+                      {message.content || message.attachment?.name}
                     </span>
                   </button>
                 </li>

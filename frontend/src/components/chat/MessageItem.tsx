@@ -1,8 +1,9 @@
 import { cn, formatMessageTime } from "@/lib/utils";
 import type { Conversation, Message, Participant } from "@/types/chat";
 import UserAvatar from "./UserAvatar";
-import { Card } from "../ui/card";
-import { Badge } from "../ui/badge";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import MessageAttachment from "./MessageAttachment";
 
 interface MessageItemProps {
   message: Message;
@@ -82,7 +83,14 @@ const MessageItem = ({
               message.isOwn ? "chat-bubble-sent border-0" : "chat-bubble-received"
             )}
           >
-            <p className="text-sm leading-relaxed wrap-break-words">{message.content}</p>
+            {message.content && <p className="text-sm leading-relaxed wrap-break-words">{message.content}</p>}
+            {message.attachment && (
+              <MessageAttachment
+                attachment={message.attachment}
+                conversationId={message.conversationId}
+                messageId={message._id}
+              />
+            )}
           </Card>
 
           {/* seen/ delivered */}

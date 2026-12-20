@@ -1,4 +1,4 @@
-import { Badge } from "../ui/badge";
+import { Badge } from "@/components/ui/badge";
 
 const UnreadCountBadge = ({ unreadCount }: { unreadCount: number }) => {
   if (unreadCount <= 0) return null;

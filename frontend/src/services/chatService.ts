@@ -1,4 +1,5 @@
 import api from "@/lib/axios";
+import axios from "axios";
 import type {
   Conversation,
   ConversationResponse,
@@ -82,15 +83,44 @@ export const chatService = {
     return "lastMessageId" in res.data ? res.data : null;
   },
 
+  async uploadAttachment(conversationId: string, clientMessageId: string, file: File, onProgress: (progress: number) => void) {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+    const checksum = btoa(String.fromCharCode(...digest));
+    const { data } = await api.post<{ attachmentId: string; url: string; fields: Record<string, string> }>(
+      `/conversations/${conversationId}/attachments`,
+      { name: file.name, size: file.size, checksum, clientMessageId },
+      { timeout: 12_000 },
+    );
+    const form = new FormData();
+    for (const [key, value] of Object.entries(data.fields)) form.append(key, value);
+    form.append("file", file);
+    await axios.post(data.url, form, {
+      timeout: 120_000,
+      onUploadProgress: ({ progress }) => {
+        if (progress !== undefined) onProgress(Math.round(progress * 100));
+      },
+    });
+    return data.attachmentId;
+  },
+
+  async getAttachmentUrl(conversationId: string, messageId: string, disposition: "preview" | "download") {
+    const { data } = await api.get<{ url: string }>(
+      `/conversations/${conversationId}/messages/${messageId}/attachment`,
+      { params: { disposition }, timeout: 12_000 },
+    );
+    return data.url;
+  },
+
   async sendMessage({
     type,
     conversationId,
     content,
     clientMessageId,
+    attachmentId,
   }: PendingMessage) {
     const res = await api.post<{ message: Message }>(
       `/messages/${type}`,
-      { conversationId, content, clientMessageId },
+      { conversationId, content, clientMessageId, attachmentId },
       { timeout: 12_000 },
     );
     return { message: res.data.message, replayed: res.status === 200 };

@@ -1,8 +1,8 @@
 import { useChatStore } from "@/stores/useChatStore";
 import type { Conversation, MessageContext } from "@/types/chat";
-import { SidebarTrigger } from "../ui/sidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { Separator } from "../ui/separator";
+import { Separator } from "@/components/ui/separator";
 import UserAvatar from "./UserAvatar";
 import StatusBadge from "./StatusBadge";
 import GroupChatAvatar from "./GroupChatAvatar";

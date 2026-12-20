@@ -13,15 +13,15 @@ import {
   SidebarGroupContent,
   SidebarGroupLabel,
 } from "@/components/ui/sidebar";
-import CreateConversationDialog from "../chat/CreateConversationDialog";
-import GroupChatList from "../chat/GroupChatList";
-import AddFriendModal from "../chat/AddFriendModal";
-import DirectMessageList from "../chat/DirectMessageList";
+import CreateConversationDialog from "@/components/chat/CreateConversationDialog";
+import GroupChatList from "@/components/chat/GroupChatList";
+import AddFriendModal from "@/components/chat/AddFriendModal";
+import DirectMessageList from "@/components/chat/DirectMessageList";
 import { useThemeStore } from "@/stores/useThemeStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
-import ConversationSkeleton from "../skeleton/ConversationSkeleton";
-import { Button } from "../ui/button";
+import ConversationSkeleton from "@/components/skeleton/ConversationSkeleton";
+import { Button } from "@/components/ui/button";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { isDark, toggleTheme } = useThemeStore();

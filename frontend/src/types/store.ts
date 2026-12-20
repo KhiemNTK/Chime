@@ -61,7 +61,7 @@ export interface ChatState {
   syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
   applyReadReceipt: (receipt: ReadReceipt) => void;
-  queueMessage: (conversation: Conversation, content: string) => void;
+  queueMessage: (conversation: Conversation, content: string, file?: File) => void;
   retryMessage: (clientMessageId: string) => void;
   dismissFailedMessage: (clientMessageId: string) => void;
   addMessage: (message: Message) => Promise<void>;

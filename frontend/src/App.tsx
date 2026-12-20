@@ -1,12 +1,12 @@
 import { BrowserRouter, Routes, Route } from "react-router";
-import SignInPage from "./pages/SignInPage";
-import SignUpPage from "./pages/SignUpPage";
-import ChatAppPage from "./pages/ChatAppPage";
+import SignInPage from "@/pages/SignInPage";
+import SignUpPage from "@/pages/SignUpPage";
+import ChatAppPage from "@/pages/ChatAppPage";
 import { Toaster } from "sonner";
-import ProtectedRoute from "./components/auth/ProtectedRoute";
-import { useThemeStore } from "./stores/useThemeStore";
-import { useAuthStore } from "./stores/useAuthStore";
-import { useSocketStore } from "./stores/useSocketStore";
+import ProtectedRoute from "@/components/auth/ProtectedRoute";
+import { useThemeStore } from "@/stores/useThemeStore";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { useSocketStore } from "@/stores/useSocketStore";
 import { useEffect } from "react";
 
 function App() {

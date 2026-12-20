@@ -1,12 +1,12 @@
 import { useChatStore } from "@/stores/useChatStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset } from "@/components/ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
 import ChatWindowBody from "./ChatWindowBody";
 import MessageInput from "./MessageInput";
 import { useEffect, useState } from "react";
-import ChatWindowSkeleton from "../skeleton/ChatWindowSkeleton";
+import ChatWindowSkeleton from "@/components/skeleton/ChatWindowSkeleton";
 import MessageContextView from "./MessageContextView";
 import type { Conversation, MessageContext } from "@/types/chat";
 

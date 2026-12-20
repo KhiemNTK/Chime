@@ -66,6 +66,13 @@ export interface ReadReceipt {
   seenBy: string[];
 }
 
+export interface MessageAttachment {
+  _id: string;
+  name: string;
+  contentType: string;
+  size: number;
+}
+
 export interface Message {
   _id: string;
   conversationId: string;
@@ -73,6 +80,7 @@ export interface Message {
   sender?: { _id: string; displayName: string | null; avatarUrl?: string | null };
   clientMessageId?: string;
   content: string | null;
+  attachment?: MessageAttachment;
   imgUrl?: string | null;
   updatedAt?: string | null;
   createdAt: string;
@@ -95,6 +103,9 @@ export interface PendingMessage {
   type: Conversation["type"];
   senderId: string;
   content: string;
+  file?: File;
+  uploadProgress?: number;
+  attachmentId?: string;
   status: "sending" | "failed";
   error?: string;
 }

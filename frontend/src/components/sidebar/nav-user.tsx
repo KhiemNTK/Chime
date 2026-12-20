@@ -25,7 +25,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import type { User } from "@/types/user";
-import Logout from "../auth/logout";
+import Logout from "@/components/auth/logout";
 import { useState } from "react";
 
 export function NavUser({

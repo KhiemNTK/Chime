@@ -1,4 +1,4 @@
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset } from "@/components/ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
 
 const ChatWelcomeScreen = () => {

@@ -87,7 +87,7 @@ export const buildLastMessagePatch = (
 ): Pick<Conversation, "lastMessage" | "lastMessageAt" | "seenBy"> => ({
   lastMessage: {
     _id: savedMessage._id,
-    content: savedMessage.content ?? "",
+    content: savedMessage.content || savedMessage.attachment?.name || "",
     createdAt: savedMessage.createdAt,
     sender: { _id: userId, displayName, avatarUrl },
   },

@@ -36,7 +36,25 @@ const transmit = async (pending: PendingMessage): Promise<void> => {
   if (!user || user._id !== pending.senderId) return;
 
   try {
-    const { message, replayed } = await chatService.sendMessage(pending);
+    let attachmentId = pending.attachmentId;
+    if (pending.file && !attachmentId) {
+      attachmentId = await chatService.uploadAttachment(
+        pending.conversationId, pending.clientMessageId, pending.file,
+        (uploadProgress) => {
+          useChatStore.setState((state) => {
+            const current = state.outgoingMessages[pending.clientMessageId];
+            if (!current || current.attachmentId || current.uploadProgress === uploadProgress) return state;
+            return { outgoingMessages: { ...state.outgoingMessages, [pending.clientMessageId]: { ...current, uploadProgress } } };
+          });
+        },
+      );
+      const current = useChatStore.getState().outgoingMessages[pending.clientMessageId];
+      if (!current) return;
+      useChatStore.setState((state) => ({
+        outgoingMessages: { ...state.outgoingMessages, [pending.clientMessageId]: { ...current, attachmentId } },
+      }));
+    }
+    const { message, replayed } = await chatService.sendMessage({ ...pending, attachmentId });
     if (useAuthStore.getState().user?._id !== user._id) return;
     useChatStore.setState((state) =>
       state.outgoingMessages[pending.clientMessageId]
@@ -45,23 +63,22 @@ const transmit = async (pending: PendingMessage): Promise<void> => {
     );
     if (replayed) void useChatStore.getState().fetchConversation(message.conversationId);
   } catch (error) {
-    const detail = isAxiosError<{ message?: string }>(error)
-      ? error.response?.data?.message
-      : undefined;
-    useChatStore.setState((state) =>
-      state.outgoingMessages[pending.clientMessageId]
-        ? {
-            outgoingMessages: {
-              ...state.outgoingMessages,
-              [pending.clientMessageId]: {
-                ...pending,
-                status: "failed",
-                error: detail,
-              },
-            },
-          }
-        : state,
-    );
+    const response = isAxiosError<{ message?: string }>(error) ? error.response : undefined;
+    useChatStore.setState((state) => {
+      const current = state.outgoingMessages[pending.clientMessageId];
+      if (!current) return state;
+      return {
+        outgoingMessages: {
+          ...state.outgoingMessages,
+          [pending.clientMessageId]: {
+            ...current,
+            attachmentId: response?.status === 410 ? undefined : current.attachmentId,
+            status: "failed",
+            error: response?.data?.message,
+          },
+        },
+      };
+    });
   }
 };
 
@@ -408,10 +425,10 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      queueMessage: (conversation, value) => {
+      queueMessage: (conversation, value, file) => {
         const { user } = useAuthStore.getState();
         const content = value.trim();
-        if (!user || !content || content.length > 2000) return;
+        if (!user || (!content && !file) || content.length > 2000) return;
 
         const pending: PendingMessage = {
           clientMessageId: crypto.randomUUID(),
@@ -419,6 +436,7 @@ export const useChatStore = create<ChatState>()(
           type: conversation.type,
           senderId: user._id,
           content,
+          file,
           status: "sending",
         };
         set((state) => ({
@@ -438,6 +456,7 @@ export const useChatStore = create<ChatState>()(
           ...pending,
           status: "sending" as const,
           error: undefined,
+          uploadProgress: undefined,
         };
         set((state) => ({
           outgoingMessages: {
