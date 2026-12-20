@@ -14,6 +14,19 @@ export interface SeenUser {
 export interface Group {
   name: string;
   createdBy: string;
+  ownerId?: string;
+  revision?: number;
+}
+
+export type GroupAction =
+  | { action: "rename"; name: string }
+  | { action: "add-members"; memberIds: string[] }
+  | { action: "remove-member" | "transfer-owner"; memberId: string }
+  | { action: "leave" };
+
+export interface GroupChange {
+  conversationId: string;
+  revision: number;
 }
 
 export interface LastMessage {

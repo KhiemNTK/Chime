@@ -96,7 +96,7 @@ export const buildLastMessagePatch = (
 });
 
 export const filterValidConversations = <T extends  Conversation>(c: T) =>
-  !(c.type === "group" && (!c.participants || c.participants.length <= 2));
+  c.type !== "group" || (c.participants?.length ?? 0) > 0;
 
 export const updateMessageState = (state: ChatState, savedMessage: Message, convoId: string, user: User): Partial<ChatState> => {
   const messageWithOwn: Message = { ...savedMessage, isOwn: true };

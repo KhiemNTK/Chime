@@ -2,6 +2,8 @@ import api from "@/lib/axios";
 import type {
   Conversation,
   ConversationResponse,
+  GroupAction,
+  GroupChange,
   Message,
   PendingMessage,
   ReadReceipt,
@@ -34,6 +36,14 @@ export const chatService = {
       `/conversations/${id}`,
     );
     return res.data.conversation;
+  },
+
+  async manageGroup(id: string, action: GroupAction) {
+    const { data } = await api.patch<GroupChange & { left: boolean }>(
+      `/conversations/${id}/group`,
+      action,
+    );
+    return data;
   },
 
   async fetchMessages(id: string, cursor?: string) {

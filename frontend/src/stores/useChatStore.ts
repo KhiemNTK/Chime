@@ -12,9 +12,19 @@ let refreshQueued = false;
 let historyGeneration = 0;
 let conversationGeneration = 0;
 const conversationDetails = new Map<string, Promise<void>>();
+const revokedGroups = new Map<string, number>();
+
+const groupRevision = (conversation?: Conversation) => conversation?.group?.revision ?? 0;
+const isAccessible = (conversation: Conversation) =>
+  conversation.type !== "group" ||
+  groupRevision(conversation) > (revokedGroups.get(conversation._id) ?? -1);
+
+const hasGroupAccess = (conversationId: string, conversations: Conversation[]) =>
+  !revokedGroups.has(conversationId) ||
+  conversations.some((item) => item._id === conversationId && isAccessible(item));
 
 const mergeConversations = (items: Conversation[], activeId: string | null) => {
-  const unique = [...new Map(items.map((item) => [item._id, item])).values()];
+  const unique = [...new Map(items.filter(isAccessible).map((item) => [item._id, item])).values()];
   const merged = deduplicateDirectConversations(unique.filter(filterValidConversations));
   const active = unique.find((item) => item._id === activeId);
   if (active && !merged.includes(active)) merged.push(active);
@@ -95,6 +105,7 @@ export const useChatStore = create<ChatState>()(
         historyGeneration += 1;
         conversationGeneration += 1;
         conversationDetails.clear();
+        revokedGroups.clear();
         set({
           conversations: [],
           messages: {},
@@ -135,7 +146,9 @@ export const useChatStore = create<ChatState>()(
                   const live = current.get(conversation._id);
                   current.delete(conversation._id);
                   return live && live !== before.get(conversation._id) &&
-                    (live.lastMessage?._id === conversation.lastMessage?._id || compareConversations(live, conversation) < 0)
+                    (groupRevision(live) > groupRevision(conversation) ||
+                      (groupRevision(live) === groupRevision(conversation) &&
+                        (live.lastMessage?._id === conversation.lastMessage?._id || compareConversations(live, conversation) < 0)))
                     ? live : conversation;
                 });
                 const retained = [...current.values()].filter((conversation) =>
@@ -164,19 +177,61 @@ export const useChatStore = create<ChatState>()(
         const userId = useAuthStore.getState().user?._id;
         const before = get().conversations.find((conversation) => conversation._id === id);
         const request = chatService.fetchConversation(id).then((conversation) => {
-          if (conversationDetails.get(id) !== request || useAuthStore.getState().user?._id !== userId) return;
+          if (conversationDetails.get(id) !== request || useAuthStore.getState().user?._id !== userId || !isAccessible(conversation)) return;
           set((state) => {
             const live = state.conversations.find((item) => item._id === id);
-            if (live && live !== before && compareConversations(live, conversation) <= 0) return state;
+            if (live && (groupRevision(live) > groupRevision(conversation) ||
+              (groupRevision(live) === groupRevision(conversation) && live !== before &&
+                compareConversations(live, conversation) <= 0))) return state;
             return { conversations: mergeConversations([...state.conversations, conversation], state.activeConversationId) };
           });
         }).catch((error) => {
+          if (isAxiosError(error) && error.response?.status === 404 && before?.type === "group" &&
+              conversationDetails.get(id) === request && useAuthStore.getState().user?._id === userId) {
+            get().removeGroupAccess({ conversationId: id, revision: groupRevision(before) });
+            return;
+          }
           console.error("Failed to fetch conversation", error);
         }).finally(() => {
           if (conversationDetails.get(id) === request) conversationDetails.delete(id);
         });
         conversationDetails.set(id, request);
         return request;
+      },
+
+      refreshGroup: async ({ conversationId, revision }) => {
+        const userId = useAuthStore.getState().user?._id;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const current = get().conversations.find(({ _id }) => _id === conversationId);
+          if (useAuthStore.getState().user?._id !== userId ||
+              (revokedGroups.get(conversationId) ?? -1) >= revision ||
+              (current && groupRevision(current) >= revision)) return;
+
+          // An existing details request may have started before this group change.
+          await get().fetchConversation(conversationId);
+        }
+      },
+
+      removeGroupAccess: ({ conversationId, revision }) => {
+        const current = get().conversations.find(({ _id }) => _id === conversationId);
+        if ((revokedGroups.get(conversationId) ?? -1) >= revision ||
+            (current && groupRevision(current) > revision)) return;
+        revokedGroups.set(conversationId, revision);
+        conversationDetails.delete(conversationId);
+        set((state) => {
+          const messages = { ...state.messages };
+          delete messages[conversationId];
+          const isActive = state.activeConversationId === conversationId;
+          return {
+            conversations: state.conversations.filter(({ _id }) => _id !== conversationId),
+            messages,
+            outgoingMessages: Object.fromEntries(Object.entries(state.outgoingMessages).filter(
+              ([, message]) => message.conversationId !== conversationId,
+            )),
+            activeConversationId: isActive ? null : state.activeConversationId,
+            messageLoading: isActive ? false : state.messageLoading,
+          };
+        });
       },
 
       loadMoreConversations: async () => {
@@ -221,6 +276,10 @@ export const useChatStore = create<ChatState>()(
         let cursor: string | null | undefined;
         let reachedCache = false;
         try {
+          if (get().conversations.some(({ _id, type }) => _id === activeConversationId && type === "group")) {
+            await activeConversationSync;
+            if (!hasGroupAccess(activeConversationId, get().conversations)) return;
+          }
           do {
             const page = await chatService.fetchMessages(activeConversationId, cursor ?? undefined);
             fetched.push(...page.messages);
@@ -228,7 +287,8 @@ export const useChatStore = create<ChatState>()(
             reachedCache = !!lastCachedId && page.messages.some((message) => message._id === lastCachedId);
           } while (cursor && lastCachedId && !reachedCache);
 
-          if (generation !== historyGeneration || useAuthStore.getState().user?._id !== userId) return;
+          if (generation !== historyGeneration || useAuthStore.getState().user?._id !== userId ||
+              !hasGroupAccess(activeConversationId, get().conversations)) return;
           set((state) => {
             const current = state.messages[activeConversationId];
             const byId = new Map<string, Message>(fetched.map((message) => [message._id, {
@@ -263,7 +323,7 @@ export const useChatStore = create<ChatState>()(
         const { user } = useAuthStore.getState();
         const convoId = conversationId ?? activeConversationId;
 
-        if (!convoId) return;
+        if (!convoId || !hasGroupAccess(convoId, get().conversations)) return;
 
         const current = messages[convoId];
 
@@ -278,7 +338,8 @@ export const useChatStore = create<ChatState>()(
           const { messages: fetched, cursor } =
             await chatService.fetchMessages(convoId, nextCursor);
 
-          if (generation !== historyGeneration || useAuthStore.getState().user?._id !== user?._id) return;
+          if (generation !== historyGeneration || useAuthStore.getState().user?._id !== user?._id ||
+              !hasGroupAccess(convoId, get().conversations)) return;
 
           const processed = fetched.map((m) => ({
             ...m,
@@ -403,7 +464,8 @@ export const useChatStore = create<ChatState>()(
         const convoId = message.conversationId;
         const { messages, fetchMessages } = get();
         if (!messages[convoId]) await fetchMessages(convoId);
-        if (generation !== historyGeneration || useAuthStore.getState().user?._id !== user?._id) return;
+        if (generation !== historyGeneration || useAuthStore.getState().user?._id !== user?._id ||
+            !hasGroupAccess(convoId, get().conversations)) return;
 
         const receivedMessage = { ...message, isOwn: message.senderId === user?._id };
         set((state) => {

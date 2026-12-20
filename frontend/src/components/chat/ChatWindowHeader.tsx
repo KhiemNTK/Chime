@@ -6,6 +6,7 @@ import { Separator } from "../ui/separator";
 import UserAvatar from "./UserAvatar";
 import StatusBadge from "./StatusBadge";
 import GroupChatAvatar from "./GroupChatAvatar";
+import GroupSettingsDialog from "./GroupSettingsDialog";
 import { useSocketStore } from "@/stores/useSocketStore";
 
 const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
@@ -34,7 +35,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                     className="mr-2 data-[orientation=vertical]:h-4"
                 />
 
-                <div className="p-2 w-full flex items-center gap-3">
+                <div className="p-2 min-w-0 flex-1 flex items-center gap-3">
                     {/* avatar */}
                     <div className="relative">
                         {chat.type === "direct" ? (
@@ -59,10 +60,11 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                     </div>
 
                     {/* name */}
-                    <h2 className="font-semibold text-foreground">
+                    <h2 className="min-w-0 truncate font-semibold text-foreground">
                         {chat.type === "direct" ? otherUser?.displayName : chat.group?.name}
                     </h2>
                 </div>
+                {chat.type === "group" && <GroupSettingsDialog key={chat._id} conversation={chat} />}
             </div>
         </header>
     );

@@ -3,7 +3,7 @@ import { io, type Socket } from "socket.io-client";
 import { useAuthStore } from "./useAuthStore";
 import type { SocketState } from "@/types/store";
 import { useChatStore } from "./useChatStore";
-import type { Conversation, Message, ReadReceipt } from "@/types/chat";
+import type { Conversation, GroupChange, Message, ReadReceipt } from "@/types/chat";
 
 const baseURL = import.meta.env.VITE_SOCKET_URL;
 
@@ -85,6 +85,14 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       if (!conversations.some(({ _id }) => _id === conversationId)) {
         void fetchConversation(conversationId);
       }
+    });
+
+    socket.on("group-updated", (change: GroupChange) => {
+      void useChatStore.getState().refreshGroup(change);
+    });
+
+    socket.on("group-access-revoked", (change: GroupChange) => {
+      useChatStore.getState().removeGroupAccess(change);
     });
   },
 
