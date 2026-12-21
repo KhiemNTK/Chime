@@ -294,6 +294,54 @@
         "responses": {}
       }
     },
+    "/auth/sessions": {
+      "get": {
+        "summary": "List active browser sessions",
+        "tags": ["Authentication"],
+        "parameters": [
+          { "name": "before", "in": "query", "schema": { "type": "string", "pattern": "^[0-9a-f]{24}$" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active sessions owned by the signed-in account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["items", "nextCursor"],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/DeviceSession" }
+                    },
+                    "nextCursor": { "type": "string", "nullable": true }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid cursor" },
+          "401": { "description": "Missing access token" },
+          "403": { "description": "Invalid access token or inactive session" }
+        }
+      }
+    },
+    "/auth/sessions/{sessionId}": {
+      "delete": {
+        "summary": "Revoke another browser session",
+        "tags": ["Authentication"],
+        "parameters": [
+          { "name": "sessionId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{24}$" } }
+        ],
+        "responses": {
+          "204": { "description": "Session revoked or already unavailable to the account" },
+          "400": { "description": "Invalid session identifier" },
+          "401": { "description": "Missing access token" },
+          "403": { "description": "Invalid access token or inactive session" },
+          "409": { "description": "Use sign-out for the current session" }
+        }
+      }
+    },
     "/users/me": {
       "get": {
         "summary": "AuthMe",
@@ -902,6 +950,20 @@
     }
   },
   "components": {
+    "schemas": {
+      "DeviceSession": {
+        "type": "object",
+        "required": ["id", "deviceName", "current", "createdAt", "lastActiveAt", "expiresAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "deviceName": { "type": "string" },
+          "current": { "type": "boolean" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "lastActiveAt": { "type": "string", "format": "date-time" },
+          "expiresAt": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
     "securitySchemes": {
       "bearerAuth": {
         "type": "http",

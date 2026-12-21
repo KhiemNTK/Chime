@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { Types } from 'mongoose';
 import type { Request, Response as ExpressResponse } from 'express';
+import Session from '#app/modules/auth/session.model';
+import { hashRefreshToken } from '#app/modules/auth/session.service';
 
 export type FixtureUser = { _id: Types.ObjectId };
+
+export const createFixtureSession = (
+  userId: Types.ObjectId,
+  refreshToken = randomBytes(64).toString('hex'),
+) =>
+  Session.create({
+    userId,
+    refreshToken: hashRefreshToken(refreshToken),
+    expiresAt: new Date(Date.now() + 600_000),
+  });
+
+export const createFixtureSessionIds = async (userIds: Types.ObjectId[]) => {
+  const sessions = await Promise.all(userIds.map((id) => createFixtureSession(id)));
+  const ids = new Map(sessions.map(({ userId, _id }) => [String(userId), String(_id)]));
+  return (userId: Types.ObjectId) => requireValue(ids.get(String(userId)));
+};
 
 export const fixtureOrigin = (server: Server) => {
   const address = server.address();

@@ -1,4 +1,4 @@
-import { fixtureOrigin, fixtureJson, requireValue } from './fixtures.js';
+import { createFixtureSessionIds, fixtureOrigin, fixtureJson, requireValue } from './fixtures.js';
 import type { FixtureUser } from './fixtures.js';
 import { database as mongoDatabase } from '#app/libs/db';
 import assert from 'node:assert/strict';
@@ -83,12 +83,13 @@ test(
     const server = app.listen(0, '127.0.0.1');
     t.after(() => new Promise((resolve) => server.close(resolve)));
     await once(server, 'listening');
+    const sessionFor = await createFixtureSessionIds([author._id, friend._id, outsider._id]);
 
     const call = async (path: string, user: FixtureUser, method = 'GET', body?: object) => {
       const response = await fetch(`${fixtureOrigin(server)}${path}`, {
         method,
         headers: {
-          Authorization: `Bearer ${jwt.sign({ userId: user._id }, secret)}`,
+          Authorization: `Bearer ${jwt.sign({ userId: user._id, sid: sessionFor(user._id) }, secret)}`,
           'Content-Type': 'application/json',
         },
         body: body && JSON.stringify(body),

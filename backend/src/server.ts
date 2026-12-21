@@ -17,7 +17,7 @@ import notificationRoute from '#app/modules/notifications/notification.routes';
 import moderationRoute from '#app/modules/moderation/moderation.routes';
 import feedRoute from '#app/modules/feed/feed.routes';
 import { protectedRoute } from '#app/modules/auth/auth.middleware';
-import { app, io, server, startPresenceSync } from '#app/socket/index';
+import { app, io, server, startSocketMaintenance } from '#app/socket/index';
 import { configureMongoTransport } from '#app/socket/mongoTransport';
 import { globalErrorHandler } from '#app/middlewares/errorHandler';
 import Conversation from '#app/modules/conversations/conversation.model';
@@ -47,7 +47,7 @@ if (!Number.isSafeInteger(proxyHops) || proxyHops < 0) {
 }
 if (proxyHops > 0) app.set('trust proxy', proxyHops);
 let stopDispatcher: ReturnType<typeof startMessageDispatcher> | undefined;
-let stopPresence: ReturnType<typeof startPresenceSync> | undefined;
+let stopSocketMaintenance: ReturnType<typeof startSocketMaintenance> | undefined;
 let stopPush: ReturnType<typeof startPushDispatcher> | undefined;
 let stopVoiceSweep: ReturnType<typeof startVoiceCallSweep> | undefined;
 const lifecycle = configureLifecycle({
@@ -55,8 +55,12 @@ const lifecycle = configureLifecycle({
   io,
   checkDatabase,
   closeDatabase: async () => {
-    stopPresence?.();
-    await Promise.all([stopDispatcher?.(), stopPush?.(), stopVoiceSweep?.()]);
+    await Promise.all([
+      stopDispatcher?.(),
+      stopPush?.(),
+      stopVoiceSweep?.(),
+      stopSocketMaintenance?.(),
+    ]);
     await closeDatabase();
   },
 });
@@ -130,7 +134,7 @@ async function start() {
   const webPush = pushConfig();
   stopDispatcher = startMessageDispatcher(socketEvents, { enablePush: !!webPush });
   if (webPush) stopPush = startPushDispatcher(io, webPush);
-  stopPresence = startPresenceSync();
+  stopSocketMaintenance = startSocketMaintenance();
   stopVoiceSweep = startVoiceCallSweep(io);
 
   server.listen(PORT);

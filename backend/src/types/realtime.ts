@@ -50,6 +50,6 @@ export interface InterServerEvents {
   'chime:transport-ready': (token: string) => void;
 }
 
-type SocketData = { userId: string; displayName: string };
+type SocketData = { userId: string; sessionId: string; displayName: string };
 export type ChimeServer = Server<ClientEvents, ServerEvents, InterServerEvents, SocketData>;
 export type ChimeSocket = Socket<ClientEvents, ServerEvents, InterServerEvents, SocketData>;

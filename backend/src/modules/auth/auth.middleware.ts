@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
-import mongoose from 'mongoose';
+import { verifyAccessToken } from '#app/modules/auth/access-token';
+import { activeSession } from '#app/modules/auth/session.service';
 import User from '#app/modules/users/user.model';
 import { HttpError } from '#app/shared/http-error';
 
@@ -9,25 +9,18 @@ export const authenticatedUser = (req: Request) => {
   return req.user;
 };
 
+export const authenticatedSessionId = (req: Request) => {
+  if (!req.authSessionId) throw new HttpError(401, 'Authentication required');
+  return req.authSessionId;
+};
+
 export const protectedRoute = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.get('Authorization');
   const token = authHeader?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!token) return res.status(401).json({ message: 'No token provided' });
 
-  const secret = process.env.ACCESS_TOKEN_SECRET;
-  if (!secret) return next(new Error('ACCESS_TOKEN_SECRET is not configured'));
-
-  let claims;
-  try {
-    claims = jwt.verify(token, secret, { algorithms: ['HS256'] });
-  } catch (error) {
-    if (error instanceof jwt.JsonWebTokenError) {
-      return res.status(403).json({ message: 'Invalid token' });
-    }
-    return next(error);
-  }
-
-  if (typeof claims === 'string' || !mongoose.isObjectIdOrHexString(claims.userId)) {
+  const claims = verifyAccessToken(token);
+  if (!claims || !(await activeSession(claims.userId, claims.sessionId))) {
     return res.status(403).json({ message: 'Invalid token' });
   }
 
@@ -35,5 +28,6 @@ export const protectedRoute = async (req: Request, res: Response, next: NextFunc
   if (!user) return res.status(404).json({ message: 'User not found' });
 
   req.user = user;
+  req.authSessionId = claims.sessionId;
   next();
 };

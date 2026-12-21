@@ -112,7 +112,7 @@ test(
       fetch(`${fixtureOrigin(server)}${path}`, {
         method,
         headers: {
-          Authorization: `Bearer ${jwt.sign({ userId: account.user._id }, secret)}`,
+          Authorization: `Bearer ${jwt.sign({ userId: account.user._id, sid: account.session._id }, secret)}`,
           Cookie: `refreshToken=${cookie}`,
           'Content-Type': 'application/json',
         },

@@ -14,6 +14,12 @@
 - Place request schemas and response contracts in each feature's `dto/` directory, using the `*.dto.ts` suffix. Derive input types with `z.output` where services consume parsed data. See the [voice call history DTO](./src/modules/voice/dto/call-history.dto.ts).
 - Keep shared identifiers, pagination and HTTP errors in `src/shared`. Mount routes in `server.ts`, and import only the specific schema, service or handler a module needs.
 
+## Device sessions
+
+- `GET /api/auth/sessions?before=<cursor>` lists up to 20 active browser sessions for the signed-in account. `DELETE /api/auth/sessions/:sessionId` revokes another session and is safe to retry. Use sign-out for the current session.
+- The device label comes from the browser's user-agent at sign-in. The verification time records sign-in or the last successful refresh. Existing sessions may show an unknown browser and acquire a session-bound access token on refresh.
+- Session deletion blocks subsequent authenticated requests and future push eligibility. A session-specific Socket.IO room disconnects its tabs across instances. Each instance also checks its local session rooms every 15 seconds to recover missed disconnects and enforce session expiry. Deploy the updated backend on every instance before exposing the controls in the frontend.
+
 ## Running multiple backend instances
 
 - Point every instance at the same MongoDB database and JWT signing secret. The Socket.IO MongoDB adapter uses a Change Stream on `socket_events`, with a ten-minute TTL for transport events. The frontend uses WebSocket transport. Configure the load balancer to forward WebSocket upgrades, and use sticky sessions if a client enables HTTP long-polling. HTTP auth and upload rate limits are per instance. [Socket.IO MongoDB adapter](https://socket.io/docs/v4/mongo-adapter/)

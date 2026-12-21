@@ -14,3 +14,7 @@ export const signInSchema = z.object({
 });
 
 export type SignUpInput = z.output<typeof signUpSchema>;
+
+const sessionId = z.string().regex(/^[\da-f]{24}$/);
+export const sessionQuerySchema = z.object({ before: sessionId.optional() });
+export const sessionParamsSchema = z.object({ sessionId });

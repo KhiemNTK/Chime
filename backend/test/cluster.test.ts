@@ -1,11 +1,16 @@
-import { fixtureJson, requireValue } from './fixtures.js';
+import {
+  createFixtureSession,
+  createFixtureSessionIds,
+  fixtureJson,
+  requireValue,
+} from './fixtures.js';
 import type { FixtureUser } from './fixtures.js';
 import type { Socket as ClientSocket } from 'socket.io-client';
 import type { ServerEvents, VoiceAction } from '#app/types/realtime';
 import type { CallSignal } from '#app/modules/voice/dto/voice-signaling.dto';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,6 +25,7 @@ import Conversation from '#app/modules/conversations/conversation.model';
 import Friend from '#app/modules/friends/friend.model';
 import MessageOutbox from '#app/modules/messages/message-outbox.model';
 import User from '#app/modules/users/user.model';
+import Session from '#app/modules/auth/session.model';
 import VoiceCall from '#app/modules/voice/voice-call.model';
 
 type FixtureBackend = { address: string; stop: () => Promise<void> };
@@ -131,14 +137,17 @@ test(
     });
     const left = await startBackend(cwd, databaseUrl, secret, children);
     const right = await startBackend(cwd, databaseUrl, secret, children);
-    const tokenFor = (user: FixtureUser) => jwt.sign({ userId: user._id }, secret);
+    const sessionFor = await createFixtureSessionIds([sender._id, receiver._id, outsider._id]);
+    const tokenFor = (user: FixtureUser, sid = sessionFor(user._id)) =>
+      jwt.sign({ userId: user._id, sid }, secret);
     const connect = async (
       backend: FixtureBackend,
       user: FixtureUser,
       messages: FixtureMessage[],
+      sid?: string,
     ) => {
       const socket = io(backend.address, {
-        auth: { token: tokenFor(user) },
+        auth: { token: tokenFor(user, sid) },
         transports: ['websocket'],
         autoConnect: false,
         reconnection: false,
@@ -159,6 +168,85 @@ test(
     const foreign: FixtureMessage[] = [];
     let live = await connect(right, receiver, seen);
     const foreignSocket = await connect(right, outsider, foreign);
+
+    await t.test(
+      'revoking one device closes its sockets on both nodes and invalidates its tokens',
+      async () => {
+        const refreshToken = randomBytes(64).toString('hex');
+        const revoked = await createFixtureSession(receiver._id, refreshToken);
+        const revokedId = String(revoked._id);
+        const sessions = `${left.address}/api/auth/sessions`;
+        const headers = (user: FixtureUser, sid?: string) => ({
+          Authorization: `Bearer ${tokenFor(user, sid)}`,
+        });
+        const target = `${sessions}/${revokedId}`;
+        const remoteTab = await connect(right, receiver, [], revokedId);
+        const localTab = await connect(left, receiver, [], revokedId);
+        const page = await fetch(sessions, { headers: headers(receiver) });
+        assert.equal(page.status, 200);
+        assert.equal(page.headers.get('cache-control'), 'no-store');
+        const { items } = await fixtureJson<{ items: { id: string; current: boolean }[] }>(page);
+        assert.deepEqual(
+          items.map(({ id, current }) => ({ id, current })),
+          [
+            { id: revokedId, current: false },
+            { id: sessionFor(receiver._id), current: true },
+          ],
+        );
+        assert.ok(!JSON.stringify(items).includes('refreshToken'));
+        assert.equal(
+          (await fetch(target, { method: 'DELETE', headers: headers(outsider) })).status,
+          204,
+        );
+        assert.ok(await Session.exists({ _id: revokedId }));
+        assert.equal(
+          (
+            await fetch(`${sessions}/${sessionFor(receiver._id)}`, {
+              method: 'DELETE',
+              headers: headers(receiver),
+            })
+          ).status,
+          409,
+        );
+
+        assert.equal(
+          (await fetch(target, { method: 'DELETE', headers: headers(receiver) })).status,
+          204,
+        );
+        await waitFor(
+          () => !remoteTab.connected && !localTab.connected,
+          'both revoked tabs to disconnect',
+        );
+        assert.ok(live.connected && foreignSocket.connected);
+        const reconnectRejected = new Promise<Error>((resolve) =>
+          remoteTab.once('connect_error', resolve),
+        );
+        remoteTab.connect();
+        assert.equal((await reconnectRejected).message, 'Authentication required');
+        assert.equal(
+          (await fetch(`${right.address}/api/users/me`, { headers: headers(receiver, revokedId) }))
+            .status,
+          403,
+        );
+        assert.equal(
+          (
+            await fetch(`${right.address}/api/auth/refresh`, {
+              method: 'POST',
+              headers: { Cookie: `refreshToken=${refreshToken}` },
+            })
+          ).status,
+          403,
+        );
+        assert.equal(
+          (await fetch(`${right.address}/api/users/me`, { headers: headers(receiver) })).status,
+          200,
+        );
+        assert.equal(
+          (await fetch(target, { method: 'DELETE', headers: headers(receiver) })).status,
+          204,
+        );
+      },
+    );
 
     await t.test(
       'voice calls reserve both accounts and relay only to the selected tabs',

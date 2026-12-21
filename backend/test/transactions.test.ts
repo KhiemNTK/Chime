@@ -7,6 +7,7 @@ import { searchMessagesQuerySchema } from '#app/modules/messages/dto/message-que
 import type { Response as ExpressResponse } from 'express';
 import type { Types } from 'mongoose';
 import {
+  createFixtureSessionIds,
   fixtureOrigin,
   fixtureJson,
   fixtureRequest,
@@ -292,6 +293,7 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       );
       const secret = 'friend-directory-test-secret';
       process.env.ACCESS_TOKEN_SECRET = secret;
+      const sessionFor = await createFixtureSessionIds([sender._id, receiver._id]);
       const app = express();
       app.use(express.json());
       app.use(protectedRoute);
@@ -307,7 +309,7 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
           method: body ? 'POST' : 'GET',
           headers: {
             ...(account && {
-              Authorization: `Bearer ${jwt.sign({ userId: account._id }, secret)}`,
+              Authorization: `Bearer ${jwt.sign({ userId: account._id, sid: sessionFor(account._id) }, secret)}`,
             }),
             ...(body && { 'Content-Type': 'application/json' }),
           },
@@ -678,6 +680,7 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
         group: { name: 'Attachment fixture', createdBy: first },
         participants: [{ userId: first }, { userId: second }],
       });
+      const sessionFor = await createFixtureSessionIds([first, second, third]);
       const app = express();
       app.use(express.json(), protectedRoute);
       app.use('/conversations', conversationRoute);
@@ -696,7 +699,7 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
         const response = await fetch(`${fixtureOrigin(http)}${path}`, {
           method,
           headers: {
-            Authorization: `Bearer ${jwt.sign({ userId }, secret)}`,
+            Authorization: `Bearer ${jwt.sign({ userId, sid: sessionFor(userId) }, secret)}`,
             ...(body && { 'Content-Type': 'application/json' }),
           },
           body: body && JSON.stringify(body),
@@ -908,6 +911,7 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
     async (caseTest) => {
       const secret = 'channel-fixture-key';
       process.env.ACCESS_TOKEN_SECRET = secret;
+      const sessionFor = await createFixtureSessionIds([first, second, third]);
       const group = await Conversation.create({
         type: 'group',
         group: { name: 'Channel fixture', createdBy: first, ownerId: first },
@@ -931,7 +935,7 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
         fetch(fixtureOrigin(http) + path, {
           method,
           headers: {
-            Authorization: `Bearer ${jwt.sign({ userId: id }, secret)}`,
+            Authorization: `Bearer ${jwt.sign({ userId: id, sid: sessionFor(id) }, secret)}`,
             'Content-Type': 'application/json',
           },
           body: body && JSON.stringify(body),
