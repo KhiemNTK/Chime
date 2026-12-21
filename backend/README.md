@@ -54,6 +54,14 @@ Set `AWS_REGION` and `S3_ATTACHMENTS_BUCKET` on the backend. The AWS SDK uses it
 - Every newly published message can queue one delivery per subscribed device. Regular notifications require the recipient to be offline across the Socket.IO cluster. Mentions can notify online users if the message is still unread. The service checks membership, mute settings, the read sequence and the active device session before delivery. Lock-screen notifications contain a generic prompt and open the conversation in Chime.
 - The worker retries temporary provider failures and removes subscriptions when the provider returns HTTP 404 or 410. Deliveries expire after one hour. A stable push topic and notification tag reduce duplicate notifications if a provider response is lost and the request is retried.
 
+## Group discussion channels
+
+- The existing group conversation is shown as **General**. Its ID and message history stay in place. The owner can add up to 20 topic channels per group, rename them and edit the members of private channels.
+- Group channels follow the parent group's membership. Private channels admit selected group members and the current owner. Newly admitted members can read that channel's history. Ownership transfer grants the new owner access to private channels. Leaving or being removed from the group revokes access to all of its channels.
+- Each channel is a child conversation with its own messages, cursor, search, unread counts and notification setting. Membership changes update the parent and affected children in the same MongoDB transaction. Realtime delivery rechecks recipients against current membership when publishing queued messages.
+- Use `GET|POST /api/conversations/:groupId/channels` to list or create channels, and `PATCH /api/conversations/:groupId/channels/:channelId` for `rename` or `set-members`. Once selected, a channel uses the ordinary conversation and message endpoints with its own conversation ID. Production needs the MongoDB replica set or sharded cluster already required by Chime.
+- Finish updating every backend instance before enabling channel traffic. Once channels exist, keep the channel-aware membership writer in service so future group membership changes also update channels.
+
 ## Voice calls
 
 - Open a direct conversation between accepted friends and select the phone button. Live calls require an open, connected Chime tab on both sides. The browser requires microphone permission and a secure context such as HTTPS or localhost. [Microphone access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)

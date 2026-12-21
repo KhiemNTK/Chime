@@ -58,6 +58,7 @@ import friendRoute from '#app/modules/friends/friend.routes';
 import conversationRoute from '#app/modules/conversations/conversation.routes';
 import messageRoute from '#app/modules/messages/message.routes';
 import userRoute from '#app/modules/users/user.routes';
+import type { ChannelSummary } from '#app/modules/channels/dto/channel.dto';
 
 type EntityIdObject = Types.ObjectId;
 type PublicFriend = { _id: string; username: string; displayName: string };
@@ -898,6 +899,217 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       assert.deepEqual(
         olderMatch.messages.map(({ _id }) => _id),
         [earlier._id],
+      );
+    },
+  );
+
+  await t.test(
+    'group channels isolate private history, unread counts, and realtime recipients',
+    async (caseTest) => {
+      const secret = 'channel-fixture-key';
+      process.env.ACCESS_TOKEN_SECRET = secret;
+      const group = await Conversation.create({
+        type: 'group',
+        group: { name: 'Channel fixture', createdBy: first, ownerId: first },
+        participants: [first, second, third].map((userId) => ({ userId })),
+      });
+      const recorded: { rooms: string | string[]; event: string; payload: unknown }[] = [];
+      caseTest.mock.method(io, 'to', (rooms: string | string[]) => ({
+        emit(event: string, payload: unknown) {
+          recorded.push({ rooms, event, payload });
+        },
+      }));
+      const app = express();
+      app.use(express.json(), protectedRoute);
+      app.use('/conversations', conversationRoute);
+      app.use('/messages', messageRoute);
+      app.use(globalErrorHandler);
+      const http = app.listen(0, '127.0.0.1');
+      caseTest.after(() => new Promise((resolve) => http.close(resolve)));
+      await once(http, 'listening');
+      const call = (id: Types.ObjectId, path: string, method = 'GET', body?: object) =>
+        fetch(fixtureOrigin(http) + path, {
+          method,
+          headers: {
+            Authorization: `Bearer ${jwt.sign({ userId: id }, secret)}`,
+            'Content-Type': 'application/json',
+          },
+          body: body && JSON.stringify(body),
+        });
+      const groupPath = `/conversations/${group._id}`;
+      const channelsPath = `${groupPath}/channels`;
+      const directory = async (id: Types.ObjectId) =>
+        fixtureJson<{ canManage: boolean; channels: ChannelSummary[] }>(
+          await call(id, channelsPath),
+        );
+      const send = (sender: Types.ObjectId, conversationId: string, content: string) =>
+        call(sender, '/messages/group', 'POST', {
+          conversationId,
+          content,
+          clientMessageId: randomUUID(),
+        });
+
+      assert.equal(
+        (await call(second, channelsPath, 'POST', { name: 'Ideas', visibility: 'group' })).status,
+        403,
+      );
+      const competing = await Promise.all(
+        ['Ideas', 'ideas'].map((name) =>
+          call(first, channelsPath, 'POST', { name, visibility: 'group' }),
+        ),
+      );
+      assert.deepEqual(competing.map(({ status }) => status).sort(), [201, 409]);
+      const publicChannel = (
+        await fixtureJson<{ channel: ChannelSummary }>(
+          requireValue(competing.find(({ status }) => status === 201)),
+        )
+      ).channel;
+      const privateChannelResponse = await call(first, channelsPath, 'POST', {
+        name: 'Planning',
+        visibility: 'private',
+        memberIds: [String(second)],
+      });
+      assert.equal(privateChannelResponse.status, 201);
+      const { channel: privateChannel } = await fixtureJson<{ channel: ChannelSummary }>(
+        privateChannelResponse,
+      );
+      assert.equal((await directory(first)).canManage, true);
+      assert.deepEqual(
+        (await directory(third)).channels.map(({ id }) => id),
+        [publicChannel.id],
+      );
+      assert.equal(
+        (await directory(second)).channels.find(({ id }) => id === privateChannel.id)?.memberIds,
+        undefined,
+      );
+      assert.equal((await call(third, `/conversations/${privateChannel.id}`)).status, 404);
+      assert.equal((await call(third, `/conversations/${privateChannel.id}/messages`)).status, 403);
+      assert.equal((await send(third, privateChannel.id, 'Denied')).status, 404);
+      assert.equal(
+        (
+          await call(first, `/conversations/${privateChannel.id}/group`, 'PATCH', {
+            action: 'rename',
+            name: 'Wrong API',
+          })
+        ).status,
+        404,
+      );
+      assert.equal(
+        (await getConversationsService(first, 100)).conversations.some(
+          ({ _id }) => String(_id) === privateChannel.id,
+        ),
+        false,
+      );
+
+      const response = await send(first, privateChannel.id, 'Private planning note');
+      assert.equal(response.status, 201);
+      const { message } = await fixtureJson<{ message: { _id: string } }>(response);
+      assert.equal(
+        (await directory(second)).channels.find(({ id }) => id === privateChannel.id)?.unreadCount,
+        1,
+      );
+      assert.equal(
+        (await directory(second)).channels.find(({ id }) => id === publicChannel.id)?.unreadCount,
+        0,
+      );
+      assert.equal(
+        (await Conversation.findById(group._id).orFail()).unreadCounts?.get(String(second)),
+        undefined,
+      );
+
+      const bus = mongoDatabase().collection('channel_test_socket_events');
+      await dispatchMessageBatch(bus);
+      const published = requireValue(
+        await bus.findOne({ 'data.packet.data.message._id': message._id }),
+      );
+      assert.deepEqual(
+        new Set(published.data.opts.rooms),
+        new Set([`user:${first}`, `user:${second}`]),
+      );
+      assert.equal(
+        (
+          await call(second, `/conversations/${privateChannel.id}/seen`, 'PATCH', {
+            lastMessageId: message._id,
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (await directory(second)).channels.find(({ id }) => id === privateChannel.id)?.unreadCount,
+        0,
+      );
+
+      assert.equal(
+        (
+          await call(first, `${channelsPath}/${privateChannel.id}`, 'PATCH', {
+            action: 'set-members',
+            memberIds: [String(new mongoose.Types.ObjectId())],
+          })
+        ).status,
+        400,
+      );
+      const change = await call(first, `${channelsPath}/${privateChannel.id}`, 'PATCH', {
+        action: 'set-members',
+        memberIds: [String(third)],
+      });
+      assert.equal(change.status, 200);
+      assert.ok(
+        recorded.some(
+          ({ rooms, event }) =>
+            event === 'group-access-revoked' && JSON.stringify(rooms).includes(String(second)),
+        ),
+      );
+      assert.equal(
+        (await call(second, `/conversations/${privateChannel.id}/messages`)).status,
+        403,
+      );
+      assert.equal((await call(third, `/conversations/${privateChannel.id}/messages`)).status, 200);
+      const queued = await send(
+        first,
+        privateChannel.id,
+        'Message awaiting delivery during removal',
+      );
+      assert.equal(queued.status, 201);
+      const queuedId = (await fixtureJson<{ message: { _id: string } }>(queued)).message._id;
+      assert.equal(
+        (
+          await call(first, `${groupPath}/group`, 'PATCH', {
+            action: 'remove-member',
+            memberId: String(third),
+          })
+        ).status,
+        200,
+      );
+      assert.equal((await call(third, channelsPath)).status, 404);
+      assert.equal(
+        (await send(third, privateChannel.id, 'Removed from the whole group')).status,
+        404,
+      );
+      assert.equal(
+        (await send(third, publicChannel.id, 'Removed from public channels too')).status,
+        404,
+      );
+      await dispatchMessageBatch(bus);
+      const afterRemoval = requireValue(
+        await bus.findOne({ 'data.packet.data.message._id': queuedId }),
+      );
+      assert.deepEqual(afterRemoval.data.opts.rooms, [`user:${first}`]);
+      assert.equal(await Message.countDocuments({ conversationId: privateChannel.id }), 2);
+
+      const transfer = await call(first, `${groupPath}/group`, 'PATCH', {
+        action: 'transfer-owner',
+        memberId: String(second),
+      });
+      assert.equal(transfer.status, 200);
+      assert.equal((await directory(second)).canManage, true);
+      assert.equal(
+        (await call(second, `/conversations/${privateChannel.id}/messages`)).status,
+        200,
+      );
+      assert.equal(
+        (await call(first, channelsPath, 'POST', { name: 'Former owner', visibility: 'group' }))
+          .status,
+        403,
       );
     },
   );

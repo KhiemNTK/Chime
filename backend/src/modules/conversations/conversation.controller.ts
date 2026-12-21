@@ -5,6 +5,7 @@ import * as conversationService from '#app/modules/conversations/conversation.se
 import { io } from '#app/socket/index';
 import { emitToConversationParticipants, userRoom } from '#app/socket/conversationRooms';
 import { updateGroup } from '#app/modules/conversations/group.service';
+import { publishChannelChanges } from '#app/modules/channels/channel.events';
 import {
   createConversationSchema,
   getConversationsQuerySchema,
@@ -65,7 +66,7 @@ export const markAsSeen = async (req: Request, res: Response) => {
 export const manageGroup = async (req: Request, res: Response) => {
   const conversationId = objectIdSchema.parse(req.params.conversationId);
   const change = updateGroupSchema.parse(req.body);
-  const { conversation, removedUserId } = await updateGroup(
+  const { conversation, removedUserId, channelChanges } = await updateGroup(
     conversationId,
     authenticatedUser(req)._id,
     change,
@@ -73,6 +74,7 @@ export const manageGroup = async (req: Request, res: Response) => {
   const update = { conversationId, revision: conversation.group?.revision ?? 0 };
   emitToConversationParticipants(io, conversation, 'group-updated', update);
   if (removedUserId) io.to(userRoom(removedUserId)).emit('group-access-revoked', update);
+  publishChannelChanges(conversationId, channelChanges);
   return res
     .status(200)
     .json({ ...update, left: removedUserId === String(authenticatedUser(req)._id) });

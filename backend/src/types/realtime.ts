@@ -14,7 +14,7 @@ export type VoiceAction =
   | 'signal';
 type ClientEvents = Record<`voice:${VoiceAction}`, (value: unknown, acknowledge?: unknown) => void>;
 type CallKey = { callId: string };
-type GroupChange = { conversationId: string; revision: number };
+type GroupChange = { conversationId: string; revision: number; groupId?: string };
 type MessageEvent = ReturnType<typeof buildNewMessageEvent>;
 
 export interface ServerEvents {
@@ -25,9 +25,12 @@ export interface ServerEvents {
   'conversation-created': (event: { conversationId: string }) => void;
   'group-updated': (event: GroupChange) => void;
   'group-access-revoked': (event: GroupChange) => void;
+  'channels-changed': (event: { groupId: string }) => void;
   'read-message': (event: {
     conversationId: string;
     lastMessageId: string;
+    channelGroupId?: string;
+    messageSequence?: number;
     seenBy: string[];
     unreadCounts: Record<string, number>;
   }) => void;

@@ -33,7 +33,9 @@ export const dispatchMessageBatch = async (
       const conversations = await Conversation.find({
         _id: { $in: batch.map(({ conversationId }) => conversationId) },
       })
-        .select('participants lastMessage lastMessageAt messageSequence seenBy unreadCounts')
+        .select(
+          'participants channel.groupId lastMessage lastMessageAt messageSequence seenBy unreadCounts',
+        )
         .session(session)
         .lean();
       const messages = await withReplyPreviews(

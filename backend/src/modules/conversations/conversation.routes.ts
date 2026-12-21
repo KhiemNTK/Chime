@@ -32,6 +32,12 @@ import {
 import { objectIdSchema } from '#app/shared/identifiers';
 import { submitReport } from '#app/modules/moderation/moderation.controller';
 import { listVoiceCalls, seeMissedCalls } from '#app/modules/voice/call-history.service';
+import { createChannel, listChannels, updateChannel } from '#app/modules/channels/channel.service';
+import { createChannelSchema, updateChannelSchema } from '#app/modules/channels/dto/channel.dto';
+import {
+  notifyChannelDirectory,
+  publishChannelChanges,
+} from '#app/modules/channels/channel.events';
 
 const router = Router();
 const limitReports = rateLimit({
@@ -51,9 +57,46 @@ const limitUploads = rateLimit({
   message: { message: 'Too many upload attempts. Try again later.' },
 });
 
+const limitChannelWrites = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 45,
+  keyGenerator: (req) => String(authenticatedUser(req)._id),
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many channel changes. Try again later.' },
+});
+
 router.post('/', validateCreateConversation, checkGroupFriendship, createConversation);
 router.get('/', getConversations);
 router.get('/:conversationId', getConversation);
+router.get('/:conversationId/channels', async (req, res) => {
+  const groupId = objectIdSchema.parse(req.params.conversationId);
+  res
+    .set('Cache-Control', 'no-store')
+    .json(await listChannels(groupId, authenticatedUser(req)._id));
+});
+router.post('/:conversationId/channels', limitChannelWrites, async (req, res) => {
+  const groupId = objectIdSchema.parse(req.params.conversationId);
+  const { channel, members } = await createChannel(
+    groupId,
+    authenticatedUser(req)._id,
+    createChannelSchema.parse(req.body),
+  );
+  notifyChannelDirectory(groupId, members);
+  res.status(201).json({ channel });
+});
+router.patch('/:conversationId/channels/:channelId', limitChannelWrites, async (req, res) => {
+  const groupId = objectIdSchema.parse(req.params.conversationId);
+  const channelId = objectIdSchema.parse(req.params.channelId);
+  const { channel, change } = await updateChannel(
+    groupId,
+    channelId,
+    authenticatedUser(req)._id,
+    updateChannelSchema.parse(req.body),
+  );
+  publishChannelChanges(groupId, [change]);
+  res.json({ channel });
+});
 router.get('/:conversationId/calls', async (req, res) => {
   const conversationId = objectIdSchema.parse(req.params.conversationId);
   const cursor = callHistoryCursorParam.parse(req.query.cursor);

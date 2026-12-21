@@ -6,6 +6,7 @@ import User from '#app/modules/users/user.model';
 import { MAX_GROUP_PARTICIPANTS } from '#app/modules/conversations/dto/conversation.dto';
 import { HttpError } from '#app/shared/http-error';
 import { findNonFriendIds } from '#app/modules/friends/friend.service';
+import { syncGroupChannels } from '#app/modules/channels/channel.service';
 
 const removeParticipant = (conversation: ConversationDocument, userId: string) => {
   conversation.set(
@@ -21,6 +22,7 @@ export const updateGroup = (conversationId: EntityId, userId: EntityId, change: 
     const conversation = await Conversation.findOne({
       _id: conversationId,
       type: 'group',
+      'channel.groupId': { $exists: false },
       'participants.userId': userId,
     }).session(session);
     if (!conversation?.group) throw new HttpError(404, 'Group not found');
@@ -78,5 +80,7 @@ export const updateGroup = (conversationId: EntityId, userId: EntityId, change: 
     // Updating the conversation participates in the same write-conflict check as sending messages.
     conversation.group.revision = (conversation.group.revision ?? 0) + 1;
     await conversation.save({ session });
-    return { conversation, removedUserId };
+    const channelChanges =
+      change.action === 'rename' ? [] : await syncGroupChannels(conversation, session);
+    return { conversation, removedUserId, channelChanges };
   });

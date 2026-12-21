@@ -65,6 +65,15 @@ const lastMessageSchema = new Schema(
   },
 );
 
+const channelSchema = new Schema(
+  {
+    groupId: { type: ObjectId, ref: 'Conversation', required: true },
+    visibility: { type: String, enum: ['group', 'private'], required: true },
+    nameKey: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const conversationSchema = new Schema(
   {
     type: {
@@ -80,6 +89,8 @@ const conversationSchema = new Schema(
     group: {
       type: groupSchema,
     },
+    channel: { type: channelSchema },
+    channelVersion: { type: Number, select: false },
     lastMessageAt: {
       type: Date,
       default: null,
@@ -106,6 +117,10 @@ conversationSchema.index({ 'participants.userId': 1, lastMessageAt: -1, _id: -1 
 conversationSchema.index(
   { directPairKey: 1 },
   { unique: true, partialFilterExpression: { type: 'direct', directPairKey: { $exists: true } } },
+);
+conversationSchema.index(
+  { 'channel.groupId': 1, 'channel.nameKey': 1 },
+  { unique: true, partialFilterExpression: { 'channel.groupId': { $exists: true } } },
 );
 
 const Conversation = mongoose.model('Conversation', conversationSchema);

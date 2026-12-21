@@ -195,6 +195,7 @@ export const buildNewMessageEvent = (
   },
   conversation: {
     _id: conversation._id.toString(),
+    ...(conversation.channel && { channelGroupId: String(conversation.channel.groupId) }),
     lastMessage: formatLastMessage(conversation.lastMessage),
     lastMessageAt: conversation.lastMessageAt,
     messageSequence: conversation.messageSequence,

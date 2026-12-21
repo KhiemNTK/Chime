@@ -542,6 +542,61 @@
         }
       }
     },
+    "/conversations/{conversationId}/channels": {
+      "parameters": [
+        { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "get": {
+        "summary": "List the group channels available to the signed-in member",
+        "tags": ["Conversations"],
+        "responses": {
+          "200": { "description": "Channel summaries and whether the requester can manage channels" },
+          "404": { "description": "Group unavailable to the requester" }
+        }
+      },
+      "post": {
+        "summary": "Create a discussion channel as the group owner",
+        "tags": ["Conversations"],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object",
+          "required": ["name", "visibility"],
+          "properties": {
+            "name": { "type": "string", "maxLength": 40 },
+            "visibility": { "type": "string", "enum": ["group", "private"] },
+            "memberIds": { "type": "array", "items": { "type": "string" }, "description": "Required for private channels" }
+          }
+        } } } },
+        "responses": {
+          "201": { "description": "Channel created" },
+          "403": { "description": "Only the group owner can create channels" },
+          "409": { "description": "Duplicate name or group channel limit reached" }
+        }
+      }
+    },
+    "/conversations/{conversationId}/channels/{channelId}": {
+      "patch": {
+        "summary": "Rename a channel or replace its private member list",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "channelId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object",
+          "required": ["action"],
+          "properties": {
+            "action": { "type": "string", "enum": ["rename", "set-members"] },
+            "name": { "type": "string", "description": "Required for rename" },
+            "memberIds": { "type": "array", "items": { "type": "string" }, "description": "Required for set-members" }
+          }
+        } } } },
+        "responses": {
+          "200": { "description": "Channel updated" },
+          "403": { "description": "Only the group owner can manage channels" },
+          "404": { "description": "Group or channel not found" }
+        }
+      }
+    },
     "/conversations/{conversationId}/calls": {
       "get": {
         "summary": "List voice calls in a direct conversation",

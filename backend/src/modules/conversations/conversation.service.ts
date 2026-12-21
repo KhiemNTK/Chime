@@ -67,7 +67,7 @@ export const createConversationService = async (
 };
 
 const sidebarFields =
-  'type group participants lastMessage lastMessageAt messageSequence seenBy createdAt updatedAt +directPairKey';
+  'type group channel.groupId channel.visibility participants lastMessage lastMessageAt messageSequence seenBy createdAt updatedAt +directPairKey';
 const sidebarParticipants = {
   path: 'participants.userId',
   select: 'displayName avatarUrl username',
@@ -91,6 +91,12 @@ export const formatSidebarConversation = ({
 
   return {
     ...conversation,
+    ...(conversation.channel && {
+      channel: {
+        groupId: conversation.channel.groupId,
+        visibility: conversation.channel.visibility,
+      },
+    }),
     ...(conversation.group && {
       group: {
         ...conversation.group,
@@ -113,6 +119,7 @@ export const getConversationsService = async (
 ) => {
   const filter = {
     'participants.userId': userId,
+    'channel.groupId': { $exists: false },
     $and: [{ $or: [{ type: 'group' }, { 'participants.1': { $exists: true } }] }],
   };
   const findPage = (conditions: FilterQuery<ConversationRecord>, count: number) =>
@@ -185,7 +192,8 @@ export const markAsSeenService = async (
   userId: EntityId,
   lastMessageId?: string,
 ) => {
-  const fields = 'participants.userId lastMessage._id messageSequence seenBy unreadCounts';
+  const fields =
+    'participants.userId channel.groupId lastMessage._id messageSequence seenBy unreadCounts';
   const conversation = await Conversation.findById(conversationId).select(fields).lean();
 
   if (!conversation) {
@@ -246,6 +254,10 @@ export const markAsSeenService = async (
   const receipt = {
     conversationId: String(conversationId),
     lastMessageId: currentMessageId,
+    ...(current.channel && {
+      channelGroupId: String(current.channel.groupId),
+      messageSequence: current.messageSequence ?? 0,
+    }),
     unreadCounts: normalizeUnreadCounts(current.unreadCounts),
     seenBy: (current.seenBy ?? []).map(String),
   };
