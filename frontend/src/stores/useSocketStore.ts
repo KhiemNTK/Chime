@@ -39,9 +39,17 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       void syncMessageOutbox(true);
     });
 
-    socket.on("disconnect", () => {
+    const refreshSocketSession = () => {
+      if (get().socket !== socket) return;
+      void useAuthStore.getState().refresh().catch(() => {});
+    };
+    socket.on("disconnect", (reason) => {
       reconnectAnchor = getReconnectAnchor();
       set({ onlineUsers: new Set() });
+      if (reason === "io server disconnect") refreshSocketSession();
+    });
+    socket.on("connect_error", (error) => {
+      if (error.message === "Authentication required") refreshSocketSession();
     });
 
     // online users

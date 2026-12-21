@@ -73,10 +73,10 @@ export const useAuthStore = create<AuthState>()(
           useThemeStore.getState().setTheme(false);
           get().clearState();
           localStorage.setItem(signOutKey, "1");
-          if (userId) {
-            await messageOutbox.clear(userId).catch(() => toast.error("Could not clear queued messages from this device."));
-          }
-          await authService.signOut();
+          await Promise.all([
+            authService.signOut(),
+            userId && messageOutbox.clear(userId).catch(() => toast.error("Could not clear queued messages from this device.")),
+          ]);
           toast.success("Signed out successfully!");
         } catch (error) {
           console.error(error);
@@ -85,8 +85,11 @@ export const useAuthStore = create<AuthState>()(
       },
 
       refresh: () => {
+        if (localStorage.getItem(signOutKey)) {
+          if (get().user || get().accessToken) get().clearState();
+          return Promise.resolve();
+        }
         if (refreshRequest) return refreshRequest;
-        if (localStorage.getItem(signOutKey)) return Promise.resolve();
         const generation = sessionGeneration;
         const openOffline = (userId: string) => {
           useChatStore.setState(({ conversations, activeConversationId }) => {

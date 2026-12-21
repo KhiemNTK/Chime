@@ -1,6 +1,7 @@
 import {
   Bell,
   ChevronsUpDown,
+  Monitor,
   ShieldCheck,
   UserIcon
 } from "lucide-react"
@@ -29,6 +30,7 @@ import type { User } from "@/types/user";
 import Logout from "@/components/auth/logout";
 import { useState } from "react";
 import NotificationSettings from "./NotificationSettings";
+import DeviceSessions from "./DeviceSessions";
 import { Link } from "react-router";
 
 export function NavUser({
@@ -38,6 +40,7 @@ export function NavUser({
 }) {
   const { isMobile } = useSidebar();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [, setProfileOpen] = useState(false);
 
   return (
@@ -89,6 +92,10 @@ export function NavUser({
                   <Bell className="text-muted-foreground dark:group-focus:text-accent-foreground!" />
                   Notifications
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setSessionsOpen(true)}>
+                  <Monitor className="text-muted-foreground" />
+                  Device sessions
+                </DropdownMenuItem>
                 {user.role === "moderator" && <DropdownMenuItem asChild>
                   <Link to="/moderation"><ShieldCheck /> Moderation</Link>
                 </DropdownMenuItem>}
@@ -105,6 +112,7 @@ export function NavUser({
         </SidebarMenuItem>
       </SidebarMenu>
       {notificationsOpen && <NotificationSettings onClose={() => setNotificationsOpen(false)} />}
+      {sessionsOpen && <DeviceSessions onClose={() => setSessionsOpen(false)} />}
     </>
   )
 }

@@ -1,6 +1,29 @@
 import api from "@/lib/axios";
 
+export type DeviceSession = {
+  id: string;
+  deviceName: string;
+  current: boolean;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+};
+
+type SessionPage = { items: DeviceSession[]; nextCursor: string | null };
+
 export const authService = {
+  listSessions: async (before?: string, signal?: AbortSignal) => {
+    const { data } = await api.get<SessionPage>("/auth/sessions", {
+      params: { before },
+      signal,
+      timeout: 8000,
+    });
+    return data;
+  },
+  revokeSession: async (id: string) => {
+    await api.delete(`/auth/sessions/${id}`, { timeout: 8000 });
+  },
+
   //sign up method
   signUp: async (
     username: string,
