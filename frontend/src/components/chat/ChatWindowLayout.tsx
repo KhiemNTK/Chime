@@ -3,6 +3,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import { SidebarInset } from "@/components/ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
+import GroupChannels from "./GroupChannels";
 import ChatWindowBody from "./ChatWindowBody";
 import MessageInput from "./MessageInput";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -103,6 +104,7 @@ const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
           setContext(result);
         }}
       />
+      {conversation.type === "group" && <GroupChannels conversation={conversation} />}
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto bg-primary-foreground">

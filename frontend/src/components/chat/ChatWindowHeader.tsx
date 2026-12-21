@@ -73,7 +73,7 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
 
                     {/* name */}
                     <h2 className="min-w-0 truncate font-semibold text-foreground">
-                        {chat.type === "direct" ? otherUser?.displayName : chat.group?.name}
+                        {chat.type === "direct" ? otherUser?.displayName : chat.channel ? `#${chat.group?.name}` : chat.group?.name}
                     </h2>
                 </div>
                 {otherUser && (
@@ -92,7 +92,7 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
                 {otherUser && <CallHistoryDialog key={chat._id} conversationId={chat._id} peerName={otherUser.displayName} />}
                 {onShowContext && <MessageSearchDialog key={chat._id} conversationId={chat._id} onSelect={onShowContext} />}
                 <ConversationNotifications key={`notifications-${chat._id}`} conversationId={chat._id} />
-                {chat.type === "group" && <GroupSettingsDialog key={chat._id} conversation={chat} />}
+                {chat.type === "group" && !chat.channel && <GroupSettingsDialog key={chat._id} conversation={chat} />}
             </div>
         </header>
     );

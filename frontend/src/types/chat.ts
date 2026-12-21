@@ -28,6 +28,18 @@ export type GroupAction =
 export interface GroupChange {
   conversationId: string;
   revision: number;
+  groupId?: string;
+}
+
+export type ChannelVisibility = "group" | "private";
+
+export interface ChannelSummary {
+  id: string;
+  name: string;
+  visibility: ChannelVisibility;
+  unreadCount: number;
+  messageSequence: number;
+  memberIds?: string[];
 }
 
 export interface LastMessage {
@@ -47,6 +59,7 @@ export interface Conversation {
   type: "direct" | "group";
   isPrimaryDirect?: boolean;
   group: Group;
+  channel?: { groupId: string; visibility: ChannelVisibility };
   participants: Participant[];
   lastMessageAt: string | null;
   messageSequence?: number;
@@ -67,6 +80,8 @@ export interface ReadReceipt {
   lastMessageId: string;
   unreadCounts: Record<string, number>;
   seenBy: string[];
+  channelGroupId?: string;
+  messageSequence?: number;
 }
 
 export interface MessageAttachment {

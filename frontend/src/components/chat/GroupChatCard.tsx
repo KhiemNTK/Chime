@@ -7,6 +7,9 @@ import { useAuthStore } from "@/stores/useAuthStore";
 
 const GroupChatCard = ({ convo }: { convo: Conversation }) => {
   const { user } = useAuthStore();
+  const activeGroupId = useChatStore((state) =>
+    state.conversations.find(({ _id }) => _id === state.activeConversationId)?.channel?.groupId,
+  );
   const {
     activeConversationId,
     setActiveConversation,
@@ -34,7 +37,7 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
           ? new Date(convo.lastMessage.createdAt)
           : undefined
       }
-      isActive={activeConversationId === convo._id}
+      isActive={activeConversationId === convo._id || activeGroupId === convo._id}
       onSelect={handleSelectConversation}
       unreadCount={unreadCount}
       leftSection={

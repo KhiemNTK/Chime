@@ -7,7 +7,7 @@ const GroupChatList = () => {
   if (!conversations) return;
 
   const groupchats = conversations.filter(
-    (convo) => convo.type === "group",
+    (convo) => convo.type === "group" && !convo.channel,
   );
 
   return (

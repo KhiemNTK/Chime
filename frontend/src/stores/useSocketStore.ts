@@ -62,16 +62,16 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     // new message
-    socket.on("new-message", ({ message, conversation, unreadCounts }: {
+    socket.on("new-message", ({ message, conversation: { channelGroupId, ...conversation }, unreadCounts }: {
       message: Message;
-      conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "messageSequence" | "seenBy">;
+      conversation: Pick<Conversation, "_id" | "lastMessage" | "lastMessageAt" | "messageSequence" | "seenBy"> & { channelGroupId?: string };
       unreadCounts: Conversation["unreadCounts"];
     }) => {
       const { activeConversationId, conversations, messages, outgoingMessages, addMessage, updateConversation, fetchConversation } =
         useChatStore.getState();
       if (conversations.some(({ _id }) => _id === conversation._id)) {
         updateConversation({ ...conversation, unreadCounts });
-      } else {
+      } else if (!channelGroupId) {
         void fetchConversation(conversation._id).then(() => {
           if (get().socket === socket) updateConversation({ ...conversation, unreadCounts });
         });
@@ -98,7 +98,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     socket.on("group-updated", (change: GroupChange) => {
-      void useChatStore.getState().refreshGroup(change);
+      const { conversations, refreshGroup } = useChatStore.getState();
+      if (!change.groupId || conversations.some(({ _id }) => _id === change.conversationId)) void refreshGroup(change);
     });
 
     socket.on("group-access-revoked", (change: GroupChange) => {

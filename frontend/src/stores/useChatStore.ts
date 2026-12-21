@@ -217,6 +217,7 @@ export const useChatStore = create<ChatState>()(
       setActiveConversation: (id) => set({ activeConversationId: id }),
 
       openConversation: (conversation) => {
+        if (!isAccessible(conversation)) return;
         set((state) => {
           const current = state.conversations.find(
             ({ _id }) => _id === conversation._id,
@@ -354,32 +355,47 @@ export const useChatStore = create<ChatState>()(
         }
       },
 
-      removeGroupAccess: ({ conversationId, revision }) => {
+      removeGroupAccess: ({ conversationId, revision, groupId }) => {
         const current = get().conversations.find(({ _id }) => _id === conversationId);
         if ((revokedGroups.get(conversationId) ?? -1) >= revision ||
             (current && groupRevision(current) > revision)) return;
         revokedGroups.set(conversationId, revision);
         conversationDetails.delete(conversationId);
+        const parentId = groupId ?? current?.channel?.groupId;
+        const removed = new Set([conversationId]);
+        if (!parentId) {
+          for (const child of get().conversations) {
+            if (child.channel?.groupId !== conversationId) continue;
+            removed.add(child._id);
+            revokedGroups.set(child._id, Math.max(revokedGroups.get(child._id) ?? -1, groupRevision(child)));
+            conversationDetails.delete(child._id);
+          }
+        }
         set((state) => {
           const messages = { ...state.messages };
-          delete messages[conversationId];
+          for (const id of removed) delete messages[id];
           for (const pending of Object.values(state.outgoingMessages)) {
-            if (pending.conversationId === conversationId) forgetPending(pending);
+            if (removed.has(pending.conversationId)) forgetPending(pending);
           }
-          const isActive = state.activeConversationId === conversationId;
+          const isActive = !!state.activeConversationId && removed.has(state.activeConversationId);
           return {
-            conversations: state.conversations.filter(({ _id }) => _id !== conversationId),
+            conversations: state.conversations.filter(({ _id }) => !removed.has(_id)),
             messages,
             outgoingMessages: Object.fromEntries(Object.entries(state.outgoingMessages).filter(
-              ([, message]) => message.conversationId !== conversationId,
+              ([, message]) => !removed.has(message.conversationId),
             )),
             messageUpdates: Object.fromEntries(Object.entries(state.messageUpdates).filter(
-              ([, message]) => message.conversationId !== conversationId,
+              ([, message]) => !removed.has(message.conversationId),
             )),
-            activeConversationId: isActive ? null : state.activeConversationId,
+            activeConversationId: isActive
+              ? (parentId && state.conversations.some(({ _id }) => _id === parentId) ? parentId : null)
+              : state.activeConversationId,
             messageLoading: isActive ? false : state.messageLoading,
           };
         });
+        if (parentId && get().activeConversationId === parentId && !get().messages[parentId]) {
+          void get().fetchMessages(parentId);
+        }
       },
 
       loadMoreConversations: async () => {
@@ -692,9 +708,10 @@ export const useChatStore = create<ChatState>()(
     {
       name: "chat-storage",
       partialize: ({ conversations, activeConversationId }) => {
-        const valid = conversations.filter(filterValidConversations);
+        const valid = conversations.filter((item) => !item.channel && filterValidConversations(item));
         const cached = valid.slice(0, 25);
-        const active = valid.find(({ _id }) => _id === activeConversationId);
+        const parentId = conversations.find(({ _id }) => _id === activeConversationId)?.channel?.groupId;
+        const active = valid.find(({ _id }) => _id === (parentId ?? activeConversationId));
         if (active && !cached.includes(active)) cached[cached.length - 1] = active;
         return { conversations: cached, activeConversationId: active?._id ?? null };
       },

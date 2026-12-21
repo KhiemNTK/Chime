@@ -34,9 +34,10 @@ export const chatService = {
     return res.data;
   },
 
-  async fetchConversation(id: string) {
+  async fetchConversation(id: string, signal?: AbortSignal) {
     const res = await api.get<{ conversation: Conversation }>(
       `/conversations/${id}`,
+      { signal },
     );
     return res.data.conversation;
   },
