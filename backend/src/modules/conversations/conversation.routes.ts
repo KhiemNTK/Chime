@@ -1,6 +1,7 @@
 import {
   getMessageContext,
   getMessages,
+  searchGroupMessages,
   searchMessages,
 } from '#app/modules/messages/message-query.controller';
 import { authenticatedUser } from '#app/modules/auth/auth.middleware';
@@ -40,6 +41,14 @@ import {
 } from '#app/modules/channels/channel.events';
 
 const router = Router();
+const limitGroupSearch = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  keyGenerator: (req) => String(authenticatedUser(req)._id),
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many group searches. Try again shortly.' },
+});
 const limitReports = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 15,
@@ -112,6 +121,7 @@ router.patch('/:conversationId/calls/seen', async (req, res) => {
 });
 router.get('/:conversationId/messages', getMessages);
 router.get('/:conversationId/messages/search', searchMessages);
+router.get('/:conversationId/channels/search', limitGroupSearch, searchGroupMessages);
 router.get('/:conversationId/messages/:messageId/context', getMessageContext);
 router.patch('/:conversationId/messages/:messageId', editMessage);
 router.delete('/:conversationId/messages/:messageId', deleteMessage);

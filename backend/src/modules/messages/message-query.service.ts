@@ -83,8 +83,20 @@ export const getMessagesService = async (
   return { messages: await formatMessages(messages.reverse()), nextCursor };
 };
 
-const searchPageSize = 20;
+export const searchPageSize = 20;
 const contextRadius = 12;
+
+export const messageSearchTerms = (query: string) =>
+  query
+    .normalize('NFC')
+    .match(/[\p{L}\p{N}\p{M}]+/gu)
+    ?.join(' ') ?? '';
+
+export const handleSearchTimeout = (error: unknown): never => {
+  if (typeof error === 'object' && error && 'code' in error && error.code === 50)
+    throw new HttpError(503, 'Search took too long. Try a more specific phrase.');
+  throw error;
+};
 
 export const searchMessagesService = async (
   conversationId: EntityId,
@@ -92,27 +104,21 @@ export const searchMessagesService = async (
   { q, cursor }: { q: string; cursor?: EntityId },
 ) => {
   await requireConversationMember(conversationId, userId);
-  const words = q
-    .normalize('NFC')
-    .match(/[\p{L}\p{N}\p{M}]+/gu)
-    ?.join(' ');
   const query = {
     conversationId,
     deletedAt: null,
-    $text: { $search: `"${words}"` },
+    $text: { $search: `"${messageSearchTerms(q)}"` },
     ...(cursor && messagesBefore(await getMessageAnchor(conversationId, cursor, 'sequence'))),
   };
   const messages = await findMessages(query, -1, searchPageSize + 1)
     .maxTimeMS(3000)
-    .catch((error) => {
-      if (typeof error === 'object' && error && 'code' in error && error.code === 50)
-        throw new HttpError(503, 'Search took too long. Try a more specific phrase.');
-      throw error;
-    });
+    .catch(handleSearchTimeout);
   const hasMore = messages.length > searchPageSize;
   if (hasMore) messages.pop();
+  const formatted = await formatMessages(messages);
+  await requireConversationMember(conversationId, userId);
   return {
-    messages: await formatMessages(messages),
+    messages: formatted,
     nextCursor: hasMore ? (messages.at(-1)?._id ?? null) : null,
   };
 };
@@ -128,8 +134,7 @@ export const getMessageContextService = async (
     findMessages({ conversationId, ...messagesBefore(anchor) }, -1, contextRadius),
     findMessages({ conversationId, ...messagesAfter(anchor) }, 1, contextRadius),
   ]);
-  return {
-    anchorId: anchor._id,
-    messages: await formatMessages([...older.reverse(), anchor, ...newer]),
-  };
+  const messages = await formatMessages([...older.reverse(), anchor, ...newer]);
+  await requireConversationMember(conversationId, userId);
+  return { anchorId: anchor._id, messages };
 };

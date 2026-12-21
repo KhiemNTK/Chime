@@ -3,6 +3,7 @@ import { authenticatedUser } from '#app/modules/auth/auth.middleware';
 import { objectIdSchema } from '#app/shared/identifiers';
 import {
   getMessagesQuerySchema,
+  searchGroupMessagesQuerySchema,
   searchMessagesQuerySchema,
 } from '#app/modules/messages/dto/message-query.dto';
 import {
@@ -10,6 +11,7 @@ import {
   getMessagesService,
   searchMessagesService,
 } from '#app/modules/messages/message-query.service';
+import { searchGroupMessagesService } from '#app/modules/messages/group-message-search.service';
 
 export const getMessages = async (req: Request, res: Response) => {
   const conversationId = objectIdSchema.parse(req.params.conversationId);
@@ -27,7 +29,14 @@ export const searchMessages = async (req: Request, res: Response) => {
   const conversationId = objectIdSchema.parse(req.params.conversationId);
   const query = searchMessagesQuerySchema.parse(req.query);
   const result = await searchMessagesService(conversationId, authenticatedUser(req)._id, query);
-  return res.status(200).json(result);
+  return res.set('Cache-Control', 'no-store').json(result);
+};
+
+export const searchGroupMessages = async (req: Request, res: Response) => {
+  const groupId = objectIdSchema.parse(req.params.conversationId);
+  const query = searchGroupMessagesQuerySchema.parse(req.query);
+  const result = await searchGroupMessagesService(groupId, authenticatedUser(req)._id, query);
+  return res.set('Cache-Control', 'no-store').json(result);
 };
 
 export const getMessageContext = async (req: Request, res: Response) => {
@@ -38,5 +47,5 @@ export const getMessageContext = async (req: Request, res: Response) => {
     messageId,
     authenticatedUser(req)._id,
   );
-  return res.status(200).json(result);
+  return res.set('Cache-Control', 'no-store').json(result);
 };

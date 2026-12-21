@@ -26,6 +26,26 @@ const rootGroup = (groupId: EntityId, userId: EntityId) => ({
   'participants.userId': userId,
 });
 
+export const loadGroupSearchScope = async (groupId: EntityId, userId: EntityId) => {
+  const conversations = await Conversation.find({
+    type: 'group',
+    'participants.userId': userId,
+    $or: [{ _id: groupId, 'channel.groupId': { $exists: false } }, { 'channel.groupId': groupId }],
+  })
+    .select('channel.groupId group.name')
+    .limit(maxGroupChannels + 1)
+    .maxTimeMS(1000)
+    .lean();
+  const scope = new Map(
+    conversations.map(
+      ({ _id, group, channel }) =>
+        [String(_id), channel ? (group?.name ?? 'Channel') : 'General'] as const,
+    ),
+  );
+  if (!scope.has(String(groupId))) throw new HttpError(404, 'Group not found');
+  return scope;
+};
+
 const ownerOf = (group?: { ownerId?: EntityId | null; createdBy?: EntityId | null } | null) =>
   String(group?.ownerId ?? group?.createdBy);
 

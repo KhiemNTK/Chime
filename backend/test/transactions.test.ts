@@ -4,8 +4,10 @@ import {
   searchMessagesService,
 } from '#app/modules/messages/message-query.service';
 import { searchMessagesQuerySchema } from '#app/modules/messages/dto/message-query.dto';
+import type { GroupMessageSearchPage } from '#app/modules/messages/dto/message-query.dto';
 import type { Response as ExpressResponse } from 'express';
-import type { Types } from 'mongoose';
+import type { FilterQuery, Types } from 'mongoose';
+import type { MessageRecord } from '#app/types/database';
 import {
   createFixtureSessionIds,
   fixtureOrigin,
@@ -1113,6 +1115,177 @@ test('production flows on a local MongoDB replica set', { skip: !port }, async (
       assert.equal(
         (await call(first, channelsPath, 'POST', { name: 'Former owner', visibility: 'group' }))
           .status,
+        403,
+      );
+    },
+  );
+
+  await t.test(
+    'group search paginates across accessible channels and rechecks access before returning snippets',
+    async (caseTest) => {
+      const secret = 'group-search-fixture';
+      process.env.ACCESS_TOKEN_SECRET = secret;
+      const sessionFor = await createFixtureSessionIds([first, second, third]);
+      const participant = (userId: Types.ObjectId) => ({ userId });
+      const group = await Conversation.create({
+        type: 'group',
+        group: { name: 'Search group', ownerId: first },
+        participants: [first, second].map(participant),
+      });
+      const createChild = (name: string, visibility: 'group' | 'private') =>
+        Conversation.create({
+          type: 'group',
+          group: { name, ownerId: first },
+          channel: { groupId: group._id, nameKey: name.toLowerCase(), visibility },
+          participants: [first, second].map(participant),
+        });
+      const [publicChannel, privateChannel, otherGroup] = await Promise.all([
+        createChild('Shipping', 'group'),
+        createChild('Budget', 'private'),
+        Conversation.create({
+          type: 'group',
+          group: { name: 'Separate group', ownerId: first },
+          participants: [first, second].map(participant),
+        }),
+      ]);
+      const createdAt = new Date('2026-02-05T12:00:00.000Z');
+      const phrase = 'launch checklist';
+      const visible = await Message.insertMany(
+        Array.from({ length: 22 }, (_, index) => ({
+          conversationId: index % 2 ? publicChannel._id : group._id,
+          senderId: index % 2 ? second : first,
+          content: phrase + ' step ' + index,
+          createdAt,
+          ...(index === 1 && {
+            attachment: {
+              _id: new mongoose.Types.ObjectId(),
+              name: 'Checklist.pdf',
+              contentType: 'application/pdf',
+              size: 100,
+            },
+          }),
+        })),
+      );
+      const [privateMessage] = await Message.create([
+        {
+          conversationId: privateChannel._id,
+          senderId: first,
+          createdAt,
+          content: phrase + ' confidential',
+        },
+        {
+          conversationId: group._id,
+          senderId: first,
+          createdAt,
+          content: phrase + ' removed',
+          deletedAt: createdAt,
+        },
+        {
+          conversationId: otherGroup._id,
+          senderId: second,
+          createdAt,
+          content: phrase + ' external',
+        },
+      ]);
+
+      const app = express();
+      app.use(express.json(), protectedRoute);
+      app.use('/conversations', conversationRoute);
+      app.use(globalErrorHandler);
+      const server = app.listen(0, '127.0.0.1');
+      caseTest.after(() => new Promise((resolve) => server.close(resolve)));
+      await once(server, 'listening');
+      const groupPath = `/conversations/${group._id}`;
+      const call = (id: Types.ObjectId, path: string, method = 'GET', body?: object) =>
+        fetch(fixtureOrigin(server) + path, {
+          method,
+          headers: {
+            Authorization: `Bearer ${jwt.sign({ userId: id, sid: sessionFor(id) }, secret)}`,
+            'Content-Type': 'application/json',
+          },
+          body: body && JSON.stringify(body),
+        });
+      const search = (id: Types.ObjectId, filters: Record<string, string> = {}) =>
+        call(id, `${groupPath}/channels/search?${new URLSearchParams({ q: phrase, ...filters })}`);
+      const firstPage = await search(second);
+      assert.equal(firstPage.status, 200);
+      assert.equal(firstPage.headers.get('cache-control'), 'no-store');
+      const page = await fixtureJson<GroupMessageSearchPage>(firstPage);
+      assert.equal(page.items.length, 20);
+      const tail = await fixtureJson<GroupMessageSearchPage>(
+        await search(second, { cursor: requireValue(page.nextCursor) }),
+      );
+      assert.equal(tail.nextCursor, null);
+      assert.deepEqual(
+        [...page.items, ...tail.items].map(({ id }) => id),
+        [String(privateMessage._id), ...visible.map(({ _id }) => String(_id)).reverse()],
+      );
+      assert.deepEqual(
+        new Set(page.conversationIds),
+        new Set([group.id, publicChannel.id, privateChannel.id]),
+      );
+      assert.equal(page.items.find(({ id }) => id === privateMessage.id)?.channelName, 'Budget');
+      assert.equal((await search(third)).status, 404);
+      assert.equal((await search(second, { cursor: 'invalid' })).status, 400);
+      const filtered = await fixtureJson<GroupMessageSearchPage>(
+        await search(second, {
+          senderId: String(second),
+          hasAttachment: 'true',
+          from: createdAt.toISOString(),
+          until: new Date(createdAt.getTime() + 1).toISOString(),
+        }),
+      );
+      assert.deepEqual(
+        filtered.items.map(({ id }) => id),
+        [String(visible[1]._id)],
+      );
+      const older = await fixtureJson<GroupMessageSearchPage>(
+        await search(second, { until: createdAt.toISOString() }),
+      );
+      assert.deepEqual(older.items, []);
+
+      const queried = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const originalFind = Message.find.bind(Message);
+      const find = caseTest.mock.method(Message, 'find', (filter: FilterQuery<MessageRecord>) => {
+        const query = originalFind(filter);
+        if (filter.$text && filter.conversationId === privateChannel.id) {
+          const execute = query.exec.bind(query);
+          query.exec = async () => {
+            const rows = await execute();
+            queried.resolve();
+            await resume.promise;
+            return rows;
+          };
+        }
+        return query;
+      });
+      const inFlight = search(second);
+      try {
+        assert.equal(
+          await Promise.race([queried.promise.then(() => true), inFlight.then(() => false)]),
+          true,
+        );
+        const revoked = await call(first, `${groupPath}/channels/${privateChannel.id}`, 'PATCH', {
+          action: 'set-members',
+          memberIds: [],
+        });
+        assert.equal(revoked.status, 200);
+      } finally {
+        resume.resolve();
+        find.mock.restore();
+      }
+      const remaining = await fixtureJson<GroupMessageSearchPage>(await inFlight);
+      assert.equal(remaining.items.length, 20);
+      assert.ok(!remaining.conversationIds.includes(privateChannel.id));
+      assert.ok(!JSON.stringify(remaining).includes('confidential'));
+      assert.equal(
+        (
+          await call(
+            second,
+            `/conversations/${privateChannel.id}/messages/${privateMessage.id}/context`,
+          )
+        ).status,
         403,
       );
     },

@@ -719,6 +719,28 @@
         }
       }
     },
+    "/conversations/{conversationId}/channels/search": {
+      "get": {
+        "summary": "Search messages in accessible channels of a group",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "description": "Parent group ID", "schema": { "type": "string" } },
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 160 } },
+          { "name": "senderId", "in": "query", "schema": { "type": "string" } },
+          { "name": "from", "in": "query", "description": "Inclusive UTC timestamp", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "until", "in": "query", "description": "Exclusive UTC timestamp", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "hasAttachment", "in": "query", "schema": { "type": "string", "enum": ["true"] } },
+          { "name": "cursor", "in": "query", "description": "nextCursor from the previous page", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Up to 20 authorized message snippets in items, accessible conversationIds, and nextCursor" },
+          "400": { "description": "Invalid request" },
+          "404": { "description": "Group unavailable to the caller" },
+          "429": { "description": "Group search rate limit exceeded" },
+          "503": { "description": "Search exceeded the query time limit" }
+        }
+      }
+    },
     "/conversations/{conversationId}/messages/search": {
       "get": {
         "summary": "Search a conversation by word or phrase",
