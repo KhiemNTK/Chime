@@ -1,4 +1,4 @@
-import type { Conversation, GroupChange, Message, PendingMessage, ReadReceipt } from "./chat";
+import type { Conversation, GroupChange, Message, MessageContext, PendingMessage, ReadReceipt } from "./chat";
 import type { User } from "./user";
 import type { Socket } from "socket.io-client";
 export interface AuthState {
@@ -40,6 +40,7 @@ export interface ChatState {
     }
   >;
   activeConversationId: string | null;
+  initialMessageContext?: { conversationId: string; context: MessageContext };
   outgoingMessages: Record<string, PendingMessage>;
   messageUpdates: Record<string, Message>;
   convoLoading: boolean;
@@ -50,7 +51,7 @@ export interface ChatState {
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
-  openConversation: (conversation: Conversation) => void;
+  openConversation: (conversation: Conversation, context?: MessageContext) => void;
   fetchConversations: (refreshAfterCurrent?: boolean) => Promise<void>;
   fetchConversation: (id: string) => Promise<void>;
   refreshGroup: (change: GroupChange) => Promise<void>;

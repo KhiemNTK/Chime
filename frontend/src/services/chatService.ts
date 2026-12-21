@@ -5,6 +5,8 @@ import type {
   ConversationResponse,
   GroupAction,
   GroupChange,
+  GroupMessageSearchFilters,
+  GroupMessageSearchPage,
   Message,
   MessageContext,
   MessageSearchPage,
@@ -64,6 +66,15 @@ export const chatService = {
     const { data } = await api.get<MessageSearchPage>(`/conversations/${id}/messages/search`, {
       params: { q, cursor },
       signal,
+    });
+    return data;
+  },
+
+  async searchGroupMessages(groupId: string, filters: GroupMessageSearchFilters, cursor: string | undefined, signal: AbortSignal) {
+    const { data } = await api.get<GroupMessageSearchPage>(`/conversations/${groupId}/channels/search`, {
+      params: { ...filters, cursor },
+      signal,
+      timeout: 8000,
     });
     return data;
   },

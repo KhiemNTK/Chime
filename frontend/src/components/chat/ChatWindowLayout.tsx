@@ -8,6 +8,7 @@ import ChatWindowBody from "./ChatWindowBody";
 import MessageInput from "./MessageInput";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { isAxiosError } from "axios";
 import ChatWindowSkeleton from "@/components/skeleton/ChatWindowSkeleton";
 import MessageContextView from "./MessageContextView";
 import { chatService } from "@/services/chatService";
@@ -15,18 +16,27 @@ import { useSocketStore } from "@/stores/useSocketStore";
 import { applyMessageUpdates } from "@/lib/chat.utils";
 import type { Conversation, Message, MessageContext } from "@/types/chat";
 
-const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
+const ActiveChatWindow = ({ conversation, initialContext }: {
+  conversation: Conversation;
+  initialContext?: MessageContext;
+}) => {
   const messagePage = useChatStore((state) => state.messages[conversation._id]);
   const loading = useChatStore((state) => state.messageLoading);
   const markAsSeen = useChatStore((state) => state.markAsSeen);
   const userId = useAuthStore((state) => state.user?._id);
-  const [context, setContext] = useState<MessageContext | null>(null);
+  const [context, setContext] = useState<MessageContext | null>(initialContext ?? null);
   const [reply, setReply] = useState<Message>();
   const socket = useSocketStore((state) => state.socket);
   const updates = useChatStore((state) => state.messageUpdates);
   const contextRequest = useRef<AbortController>(null);
   const contextId = context?.anchorId;
   const currentReply = reply && (messagePage?.items.find(({ _id }) => _id === reply._id) ?? reply);
+
+  useEffect(() => {
+    if (useChatStore.getState().initialMessageContext?.conversationId === conversation._id) {
+      useChatStore.setState({ initialMessageContext: undefined });
+    }
+  }, [conversation._id]);
 
   const closeContext = () => {
     contextRequest.current?.abort();
@@ -49,9 +59,12 @@ const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
           request.signal,
         );
         if (!request.signal.aborted) setContext(result);
-      } catch {
-        if (!request.signal.aborted)
+      } catch (error) {
+        if (!request.signal.aborted) {
+          if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0))
+            setContext(null);
           toast.error("Couldn't open the original message.");
+        }
       }
     },
     [conversation._id],
@@ -99,9 +112,10 @@ const ActiveChatWindow = ({ conversation }: { conversation: Conversation }) => {
       {/* Header */}
       <ChatWindowHeader
         chat={conversation}
-        onShowContext={(result) => {
+        onShowContext={(result, target) => {
           contextRequest.current?.abort();
-          setContext(result);
+          if (target) useChatStore.getState().openConversation(target, result);
+          else setContext(result);
         }}
       />
       {conversation.type === "group" && <GroupChannels conversation={conversation} />}
@@ -137,8 +151,13 @@ const ChatWindowLayout = () => {
   const conversation = useChatStore((state) =>
     state.conversations.find(({ _id }) => _id === state.activeConversationId),
   );
+  const initialContext = useChatStore((state) => state.initialMessageContext);
   return conversation ? (
-    <ActiveChatWindow key={conversation._id} conversation={conversation} />
+    <ActiveChatWindow
+      key={conversation._id}
+      conversation={conversation}
+      initialContext={initialContext?.conversationId === conversation._id ? initialContext.context : undefined}
+    />
   ) : (
     <ChatWelcomeScreen />
   );

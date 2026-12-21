@@ -17,7 +17,7 @@ import CallHistoryDialog from "./CallHistoryDialog";
 
 const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
     chat?: Conversation;
-    onShowContext?: (context: MessageContext) => void;
+    onShowContext?: (context: MessageContext, target?: Conversation) => void;
 }) => {
     const chat = useChatStore((state) => selectedChat ?? state.conversations.find(
         (conversation) => conversation._id === state.activeConversationId,
@@ -90,7 +90,7 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
                     </Button>
                 )}
                 {otherUser && <CallHistoryDialog key={chat._id} conversationId={chat._id} peerName={otherUser.displayName} />}
-                {onShowContext && <MessageSearchDialog key={chat._id} conversationId={chat._id} onSelect={onShowContext} />}
+                {onShowContext && <MessageSearchDialog key={chat._id} conversation={chat} onSelect={onShowContext} />}
                 <ConversationNotifications key={`notifications-${chat._id}`} conversationId={chat._id} />
                 {chat.type === "group" && !chat.channel && <GroupSettingsDialog key={chat._id} conversation={chat} />}
             </div>

@@ -214,9 +214,9 @@ export const useChatStore = create<ChatState>()(
       conversationPageError: false,
       messageLoading: false,
 
-      setActiveConversation: (id) => set({ activeConversationId: id }),
+      setActiveConversation: (id) => set({ activeConversationId: id, initialMessageContext: undefined }),
 
-      openConversation: (conversation) => {
+      openConversation: (conversation, context) => {
         if (!isAccessible(conversation)) return;
         set((state) => {
           const current = state.conversations.find(
@@ -232,6 +232,7 @@ export const useChatStore = create<ChatState>()(
               conversation._id,
             ),
             activeConversationId: conversation._id,
+            initialMessageContext: context && { conversationId: conversation._id, context },
           };
         });
         if (!get().messages[conversation._id])
@@ -252,6 +253,7 @@ export const useChatStore = create<ChatState>()(
           conversations: [],
           messages: {},
           activeConversationId: null,
+          initialMessageContext: undefined,
           outgoingMessages: {},
           messageUpdates: {},
           convoLoading: false,
@@ -390,6 +392,7 @@ export const useChatStore = create<ChatState>()(
             activeConversationId: isActive
               ? (parentId && state.conversations.some(({ _id }) => _id === parentId) ? parentId : null)
               : state.activeConversationId,
+            initialMessageContext: isActive ? undefined : state.initialMessageContext,
             messageLoading: isActive ? false : state.messageLoading,
           };
         });

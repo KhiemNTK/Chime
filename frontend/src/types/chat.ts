@@ -124,6 +124,30 @@ export interface MessageSearchPage {
   nextCursor: string | null;
 }
 
+export interface GroupMessageSearchFilters {
+  q: string;
+  senderId?: string;
+  from?: string;
+  until?: string;
+  hasAttachment?: true;
+}
+
+export interface GroupMessageSearchHit {
+  id: string;
+  conversationId: string;
+  channelName: string;
+  isGeneral: boolean;
+  senderName: string | null;
+  createdAt: string;
+  preview: string;
+}
+
+export interface GroupMessageSearchPage {
+  items: GroupMessageSearchHit[];
+  nextCursor: string | null;
+  conversationIds: string[];
+}
+
 export interface MessageContext {
   anchorId: string;
   messages: Message[];
