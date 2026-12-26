@@ -30,6 +30,12 @@
 - A failed cache write leaves the previous checkpoint intact, allowing replay on reload. Conditional writes protect against stale pagination and older responses from other tabs. IndexedDB capacity and browser storage eviction can limit offline availability.
 - Deploy all journal-aware backend writers before the frontend. Pending outbox and scheduled message workers also produce journal entries through the shared message creation path.
 
+## Bidirectional message history
+
+- `GET /api/conversations/:conversationId/messages?cursor=<messageId>&direction=older|newer&limit=50` uses an exclusive anchor in the same conversation. `older` remains the default. `newer` requires a cursor. Both directions return chronological `messages` and a `nextCursor` for that direction, or null when exhausted.
+- Context responses also include `olderCursor` and `newerCursor` so a search result or reply can be explored in both directions. Each query has a bounded page size and message-read timeout, and checks membership again before responding. Sequence ordering preserves the existing legacy-message boundary.
+- The frontend virtualizes variable-height rows and keeps at most 500 loaded messages per conversation window. Evicted edges become cursors so scrolling back can reload them. A window away from the live tail does not append across an unloaded gap. Reconnect deltas update known history rows, while a replacement snapshot discards the outdated window. IndexedDB remains a separate cache of up to 200 recent messages.
+
 ## Message acknowledgements
 
 - A saved message is shown as Sent. Delivered means at least one recipient device acknowledged that exact message. Read means a recipient acknowledged viewing the message. Group tooltips show distinct recipient account counts. Each browser login session identifies a device, so its tabs share acknowledgement records.

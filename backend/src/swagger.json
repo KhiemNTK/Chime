@@ -792,16 +792,17 @@
         { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
       ],
       "get": {
-        "summary": "GetMessage",
+        "summary": "Page message history in either direction",
         "tags": [
           "Conversations"
         ],
         "parameters": [
           { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
-          { "name": "cursor", "in": "query", "schema": { "type": "string" } }
+          { "name": "cursor", "in": "query", "description": "Exclusive message ID anchor. Required for newer pages.", "schema": { "type": "string" } },
+          { "name": "direction", "in": "query", "schema": { "type": "string", "enum": ["older", "newer"], "default": "older" } }
         ],
         "responses": {
-          "200": { "description": "Message history and next cursor" },
+          "200": { "description": "Ascending message history and nextCursor for the requested direction, or null at its boundary. Cache-Control no-store." },
           "400": { "description": "Invalid conversation ID, cursor, or limit" },
           "403": { "description": "Conversation membership required" }
         }
@@ -1013,7 +1014,7 @@
         ],
         "responses": {
           "200": {
-            "description": "anchorId plus the selected message and up to 12 messages on each side, oldest first"
+            "description": "anchorId plus the selected message and up to 12 messages on each side, oldest first, with olderCursor and newerCursor or null at each boundary"
           },
           "400": { "description": "Invalid conversation or message ID" },
           "403": { "description": "Conversation membership required" },

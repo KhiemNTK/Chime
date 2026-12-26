@@ -15,14 +15,15 @@ import { searchGroupMessagesService } from '#app/modules/messages/group-message-
 
 export const getMessages = async (req: Request, res: Response) => {
   const conversationId = objectIdSchema.parse(req.params.conversationId);
-  const { limit, cursor } = getMessagesQuerySchema.parse(req.query);
+  const { limit, cursor, direction } = getMessagesQuerySchema.parse(req.query);
   const result = await getMessagesService(
     conversationId,
     limit,
     cursor,
     authenticatedUser(req)._id,
+    direction,
   );
-  return res.status(200).json(result);
+  return res.set('Cache-Control', 'no-store').status(200).json(result);
 };
 
 export const searchMessages = async (req: Request, res: Response) => {

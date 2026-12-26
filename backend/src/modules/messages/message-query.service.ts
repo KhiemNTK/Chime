@@ -59,19 +59,25 @@ export const getMessagesService = async (
   limit: number,
   cursor: EntityId | undefined,
   userId: EntityId,
+  direction: 'older' | 'newer' = 'older',
 ) => {
   await requireConversationMember(conversationId, userId);
+  if (direction === 'newer' && !cursor) throw new HttpError(400, 'A newer cursor is required');
 
   const query = { conversationId };
 
   if (cursor) {
     Object.assign(
       query,
-      messagesBefore(await getMessageAnchor(conversationId, cursor, 'sequence')),
+      (direction === 'older' ? messagesBefore : messagesAfter)(
+        await getMessageAnchor(conversationId, cursor, 'sequence'),
+      ),
     );
   }
 
-  const messages = await findMessages(query, -1, limit + 1);
+  const messages = await findMessages(query, direction === 'older' ? -1 : 1, limit + 1).maxTimeMS(
+    3000,
+  );
 
   let nextCursor: Types.ObjectId | null = null;
 
@@ -81,7 +87,7 @@ export const getMessagesService = async (
     nextCursor = lastMessage._id;
   }
 
-  const formatted = await formatMessages(messages.reverse());
+  const formatted = await formatMessages(direction === 'older' ? messages.reverse() : messages);
   await requireConversationMember(conversationId, userId);
   return { messages: formatted, nextCursor };
 };
@@ -134,10 +140,23 @@ export const getMessageContextService = async (
   await requireConversationMember(conversationId, userId);
   const anchor = await getMessageAnchor(conversationId, messageId);
   const [older, newer] = await Promise.all([
-    findMessages({ conversationId, ...messagesBefore(anchor) }, -1, contextRadius),
-    findMessages({ conversationId, ...messagesAfter(anchor) }, 1, contextRadius),
+    findMessages({ conversationId, ...messagesBefore(anchor) }, -1, contextRadius + 1).maxTimeMS(
+      3000,
+    ),
+    findMessages({ conversationId, ...messagesAfter(anchor) }, 1, contextRadius + 1).maxTimeMS(
+      3000,
+    ),
   ]);
+  const hasOlder = older.length > contextRadius;
+  const hasNewer = newer.length > contextRadius;
+  if (hasOlder) older.pop();
+  if (hasNewer) newer.pop();
   const messages = await formatMessages([...older.reverse(), anchor, ...newer]);
   await requireConversationMember(conversationId, userId);
-  return { anchorId: anchor._id, messages };
+  return {
+    anchorId: anchor._id,
+    messages,
+    olderCursor: hasOlder ? messages[0]._id : null,
+    newerCursor: hasNewer ? messages.at(-1)!._id : null,
+  };
 };

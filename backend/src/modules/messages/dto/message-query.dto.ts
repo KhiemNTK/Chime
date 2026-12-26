@@ -2,10 +2,16 @@ import { z } from 'zod';
 import { objectIdSchema } from '#app/shared/identifiers';
 import { pageSize } from '#app/shared/pagination';
 
-export const getMessagesQuerySchema = z.object({
-  limit: pageSize(50),
-  cursor: objectIdSchema.optional(),
-});
+export const getMessagesQuerySchema = z
+  .object({
+    limit: pageSize(50),
+    cursor: objectIdSchema.optional(),
+    direction: z.enum(['older', 'newer']).default('older'),
+  })
+  .refine(({ direction, cursor }) => direction !== 'newer' || !!cursor, {
+    path: ['cursor'],
+    message: 'A cursor is required when loading newer messages',
+  });
 
 const searchPhrase = z
   .string()
