@@ -21,6 +21,15 @@
 - `GET /api/users/me` includes `user.permissions.reviewReports`. `GET /api/conversations/:conversationId/permissions` returns `permissions` with send, schedule, group and channel capabilities for that account. Both responses use `Cache-Control: no-store`. The frontend refreshes conversation capabilities after group changes, reconnection and denied operations.
 - The permission matrix covers group ownership, private channel membership, message authorship, moderator review, owned device sessions and schedules, and friends-only feed access. Role and membership changes remain in MongoDB. Deploy the updated backend before the frontend.
 
+## Incremental conversation synchronization
+
+- `GET /api/conversations/:conversationId/sync?cursor=<cursor>` returns a snapshot on the first request, then pages of changes after the saved cursor. Each conversation has a transactionally allocated sequence for new messages, edits, deletion tombstones, receipts, read state and membership changes. Cursors belong to one conversation.
+- The journal retains seven days of changes. An expired, incomplete or ahead-of-server cursor causes a bounded replacement snapshot. A snapshot captures its checkpoint before reading history so concurrent writes are replayed on the next request. Sync responses always check current access and use `Cache-Control: no-store`.
+- IndexedDB stores each checkpoint and its message window in one transaction, partitioned by account. It retains up to ten conversations and the newest 200 messages per conversation. Older history remains available through normal pagination. Sign-out clears the account's offline history.
+- Reconnect reconciles cached conversations, including inactive channels. Live events trigger debounced catch-up, and a visible active conversation is checked every 20 seconds and on returning to the tab. Parent directory changes also revalidate cached child channels. Permission revocation removes cached data. Online cache restoration waits for a server access check. Offline history reflects the last authorized checkpoint until the device can reconnect.
+- A failed cache write leaves the previous checkpoint intact, allowing replay on reload. Conditional writes protect against stale pagination and older responses from other tabs. IndexedDB capacity and browser storage eviction can limit offline availability.
+- Deploy all journal-aware backend writers before the frontend. Pending outbox and scheduled message workers also produce journal entries through the shared message creation path.
+
 ## Message acknowledgements
 
 - A saved message is shown as Sent. Delivered means at least one recipient device acknowledged that exact message. Read means a recipient acknowledged viewing the message. Group tooltips show distinct recipient account counts. Each browser login session identifies a device, so its tabs share acknowledgement records.

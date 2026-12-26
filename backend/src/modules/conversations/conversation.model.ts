@@ -98,6 +98,7 @@ const conversationSchema = new Schema(
     messageSequence: { type: Number },
     messageMutationVersion: { type: Number, select: false },
     receiptVersion: { type: Number, select: false },
+    syncVersion: { type: Number, select: false },
     seenBy: [userRef],
     lastMessage: {
       type: lastMessageSchema,

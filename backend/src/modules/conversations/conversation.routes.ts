@@ -43,8 +43,29 @@ import {
   publishChannelChanges,
 } from '#app/modules/channels/channel.events';
 import scheduledMessageRouter from '#app/modules/scheduled-messages/scheduled-message.routes';
+import { conversationSyncSchema } from '#app/modules/sync/dto/conversation-sync.dto';
+import { syncConversation } from '#app/modules/sync/conversation-sync.service';
 
 const router = Router();
+router.get(
+  '/:conversationId/sync',
+  rateLimit({
+    windowMs: 60_000,
+    limit: 120,
+    keyGenerator: (req) => String(authenticatedUser(req)._id),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  }),
+  async (req, res) => {
+    const { cursor } = conversationSyncSchema.parse(req.query);
+    const result = await syncConversation(
+      objectIdSchema.parse(req.params.conversationId),
+      authenticatedUser(req)._id,
+      cursor,
+    );
+    res.set('Cache-Control', 'no-store').json(result);
+  },
+);
 router.post(
   '/:conversationId/receipts',
   rateLimit({

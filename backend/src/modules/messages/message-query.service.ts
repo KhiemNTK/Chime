@@ -49,7 +49,7 @@ const getMessageAnchor = async (conversationId: EntityId, messageId: EntityId, f
   return anchor;
 };
 
-const formatMessages = async (messages: MessageRecord[]) => {
+export const formatMessages = async (messages: MessageRecord[]) => {
   await Message.populate(messages, messageSender);
   return withMessageReceipts((await withReplyPreviews(messages)).map(formatMessage));
 };

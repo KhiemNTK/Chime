@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+import { recordConversationChange } from '#app/modules/sync/conversation-change.service';
 import {
   assertAllowed,
   conversationSubject,
@@ -197,80 +199,100 @@ export const markAsSeenService = async (
   userId: EntityId,
   lastMessageId?: string,
 ) => {
-  const fields =
-    'participants.userId channel.groupId lastMessage._id messageSequence seenBy unreadCounts';
-  const conversation = await Conversation.findById(conversationId).select(fields).lean();
+  const outcome = await mongoose.connection.transaction(
+    async (session) => {
+      const fields =
+        'participants.userId channel.groupId lastMessage._id messageSequence seenBy unreadCounts';
+      const conversation = await Conversation.findById(conversationId)
+        .select(fields)
+        .session(session)
+        .lean();
 
-  if (!conversation) {
-    throw new HttpError(404, 'Conversation not found');
-  }
+      if (!conversation) {
+        throw new HttpError(404, 'Conversation not found');
+      }
 
-  // Security check: ensure the user is actually a participant
-  const isParticipant = conversation.participants?.some(
-    (p) => p.userId.toString() === userId.toString(),
+      // Security check: ensure the user is actually a participant
+      const isParticipant = conversation.participants?.some(
+        (p) => p.userId.toString() === userId.toString(),
+      );
+      if (!isParticipant) {
+        throw new HttpError(403, 'Access denied: You are not a participant');
+      }
+
+      const currentMessageId = conversation.lastMessage?._id;
+      if (!currentMessageId) {
+        return { message: 'No message to be seen' };
+      }
+
+      if (lastMessageId && lastMessageId !== currentMessageId) {
+        return { message: 'A newer message is available' };
+      }
+
+      const readerId = userId.toString();
+      const unreadPath = `unreadCounts.${readerId}`;
+      const updated = await Conversation.findOneAndUpdate(
+        {
+          _id: conversationId,
+          ...memberScope(userId),
+          'lastMessage._id': currentMessageId,
+          $or: [{ seenBy: { $ne: userId } }, { [unreadPath]: { $gt: 0 } }],
+        },
+        {
+          $addToSet: { seenBy: userId },
+          $set: {
+            [unreadPath]: 0,
+            'participants.$.lastReadSequence': conversation.messageSequence ?? 0,
+          },
+        },
+        { new: true },
+      )
+        .select(fields)
+        .session(session)
+        .lean();
+
+      const current =
+        updated ??
+        (await Conversation.findOne({
+          _id: conversationId,
+          ...memberScope(userId),
+          'lastMessage._id': currentMessageId,
+        })
+          .select(fields)
+          .session(session)
+          .lean());
+      if (!current) {
+        return { message: 'A newer message is available' };
+      }
+
+      const receipt = {
+        conversationId: String(conversationId),
+        lastMessageId: currentMessageId,
+        ...(current.channel && {
+          channelGroupId: String(current.channel.groupId),
+          messageSequence: current.messageSequence ?? 0,
+        }),
+        unreadCounts: normalizeUnreadCounts(current.unreadCounts),
+        seenBy: (current.seenBy ?? []).map(String),
+      };
+      if (updated) await recordConversationChange(conversationId, 'read', session);
+
+      return {
+        value: {
+          ...receipt,
+          message: 'Marked as seen',
+          myUnreadCount: receipt.unreadCounts[readerId] ?? 0,
+        },
+        publish: updated ? receipt : undefined,
+        conversation: current,
+      };
+    },
+    { writeConcern: { w: 'majority' } },
   );
-  if (!conversation) {
-    throw new HttpError(403, 'Access denied: You are not a participant');
+  if ('value' in outcome) {
+    if (outcome.publish)
+      emitToConversationParticipants(io, outcome.conversation, 'read-message', outcome.publish);
+    return outcome.value;
   }
-
-  const currentMessageId = conversation.lastMessage?._id;
-  if (!currentMessageId) {
-    return { message: 'No message to be seen' };
-  }
-
-  if (lastMessageId && lastMessageId !== currentMessageId) {
-    return { message: 'A newer message is available' };
-  }
-
-  const readerId = userId.toString();
-  const unreadPath = `unreadCounts.${readerId}`;
-  const updated = await Conversation.findOneAndUpdate(
-    {
-      _id: conversationId,
-      ...memberScope(userId),
-      'lastMessage._id': currentMessageId,
-      $or: [{ seenBy: { $ne: userId } }, { [unreadPath]: { $gt: 0 } }],
-    },
-    {
-      $addToSet: { seenBy: userId },
-      $set: {
-        [unreadPath]: 0,
-        'participants.$.lastReadSequence': conversation.messageSequence ?? 0,
-      },
-    },
-    { new: true },
-  )
-    .select(fields)
-    .lean();
-
-  const current =
-    updated ??
-    (await Conversation.findOne({
-      _id: conversationId,
-      ...memberScope(userId),
-      'lastMessage._id': currentMessageId,
-    })
-      .select(fields)
-      .lean());
-  if (!current) {
-    return { message: 'A newer message is available' };
-  }
-
-  const receipt = {
-    conversationId: String(conversationId),
-    lastMessageId: currentMessageId,
-    ...(current.channel && {
-      channelGroupId: String(current.channel.groupId),
-      messageSequence: current.messageSequence ?? 0,
-    }),
-    unreadCounts: normalizeUnreadCounts(current.unreadCounts),
-    seenBy: (current.seenBy ?? []).map(String),
-  };
-  if (updated) emitToConversationParticipants(io, updated, 'read-message', receipt);
-
-  return {
-    ...receipt,
-    message: 'Marked as seen',
-    myUnreadCount: receipt.unreadCounts[readerId] ?? 0,
-  };
+  return outcome;
 };

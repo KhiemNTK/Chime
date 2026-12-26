@@ -14,6 +14,7 @@ import { createSocketEventBatch } from '#app/socket/mongoTransport';
 import { userRoom } from '#app/socket/conversationRooms';
 import { markAsSeenService } from '#app/modules/conversations/conversation.service';
 import { isDuplicateKey } from '#app/libs/mongoErrors';
+import { recordConversationChange } from '#app/modules/sync/conversation-change.service';
 
 const objectId = (id: EntityId) => new mongoose.Types.ObjectId(String(id));
 
@@ -112,11 +113,7 @@ export const acknowledgeMessages = async (
         const receipts = await getMessageReceipts(conversationId, ids, session);
         if (result.upsertedCount || result.modifiedCount) {
           // Share the membership write conflict only when a receipt actually changes.
-          await Conversation.updateOne(
-            { _id: conversationId },
-            { $inc: { receiptVersion: 1 } },
-            { session, timestamps: false },
-          );
+          await recordConversationChange(conversationId, 'receipt', session, ids);
           const { documents, emitter } = createSocketEventBatch();
           emitter
             .to(conversation.participants.map(({ userId }) => userRoom(userId)))

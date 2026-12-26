@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import Message from '#app/modules/messages/message.model';
 import Conversation from '#app/modules/conversations/conversation.model';
 import MessageOutbox from '#app/modules/messages/message-outbox.model';
+import { recordConversationChange } from '#app/modules/sync/conversation-change.service';
 
 type LastMessage = Omit<NonNullable<ConversationRecord['lastMessage']>, 'senderId'> & {
   senderId?: EntityId | PublicUser | null;
@@ -174,6 +175,7 @@ export const processMessageCreation = async (
   if (!updatedConversation) throw new Error('Conversation disappeared during message send');
   message.sequence = updatedConversation.messageSequence;
   await message.save({ session });
+  await recordConversationChange(conversation._id, 'created', session, [message._id]);
   await new MessageOutbox({
     _id: message._id,
     conversationId: conversation._id,

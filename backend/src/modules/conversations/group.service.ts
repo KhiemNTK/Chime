@@ -8,6 +8,7 @@ import { MAX_GROUP_PARTICIPANTS } from '#app/modules/conversations/dto/conversat
 import { HttpError } from '#app/shared/http-error';
 import { findNonFriendIds } from '#app/modules/friends/friend.service';
 import { syncGroupChannels } from '#app/modules/channels/channel.service';
+import { recordConversationChange } from '#app/modules/sync/conversation-change.service';
 
 const removeParticipant = (conversation: ConversationDocument, userId: string) => {
   conversation.set(
@@ -98,6 +99,7 @@ export const updateGroup = (conversationId: EntityId, userId: EntityId, change: 
     // Updating the conversation participates in the same write-conflict check as sending messages.
     conversation.group.revision = (conversation.group.revision ?? 0) + 1;
     await conversation.save({ session });
+    await recordConversationChange(conversation._id, 'state', session);
     const channelChanges =
       change.action === 'rename' ? [] : await syncGroupChannels(conversation, session);
     return { conversation, removedUserId, channelChanges };

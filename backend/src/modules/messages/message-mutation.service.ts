@@ -6,6 +6,7 @@ import Conversation from '#app/modules/conversations/conversation.model';
 import Message from '#app/modules/messages/message.model';
 import MessageOutbox from '#app/modules/messages/message-outbox.model';
 import { HttpError } from '#app/shared/http-error';
+import { recordConversationChange } from '#app/modules/sync/conversation-change.service';
 import {
   messagePreview,
   messageSendFingerprint,
@@ -54,6 +55,7 @@ const saveMutation = async (
     };
   }
   await Conversation.updateOne({ _id: conversation._id }, update, { session });
+  await recordConversationChange(conversation._id, 'updated', session, [current._id]);
   await new MessageOutbox({
     _id: new mongoose.Types.ObjectId(),
     messageId: current._id,

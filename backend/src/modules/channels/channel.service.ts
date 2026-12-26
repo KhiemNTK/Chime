@@ -9,6 +9,7 @@ import { normalizeUnreadCounts } from '#app/modules/messages/message-presentatio
 import type { ConversationDocument, EntityId } from '#app/types/database';
 import { HttpError } from '#app/shared/http-error';
 import { isDuplicateKey } from '#app/libs/mongoErrors';
+import { recordConversationChange } from '#app/modules/sync/conversation-change.service';
 import type {
   ChannelSummary,
   CreateChannelInput,
@@ -153,6 +154,7 @@ export const createChannel = (groupId: EntityId, userId: EntityId, input: Create
       participants: members.map((id) => ({ userId: id })),
     });
     await channel.save({ session });
+    await recordConversationChange(groupId, 'state', session);
     return { channel: channelSummary(channel, userId, true), members };
   });
 
@@ -180,6 +182,7 @@ const saveChannelChange = async (
   if (!channel.group) throw new Error('Channel metadata is missing');
   channel.group.revision = (channel.group.revision ?? 0) + 1;
   await channel.save({ session });
+  await recordConversationChange(channel._id, 'state', session);
   return {
     conversationId: String(channel._id),
     revision: channel.group.revision,
@@ -214,6 +217,7 @@ export const updateChannel = (
       removed = setMembership(channel, members);
     }
     const change = await saveChannelChange(channel, members, removed, session);
+    await recordConversationChange(groupId, 'state', session);
     return { channel: channelSummary(channel, userId, true), change };
   });
 

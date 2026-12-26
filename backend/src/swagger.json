@@ -355,6 +355,22 @@
         }
       }
     },
+    "/conversations/{conversationId}/sync": {
+      "get": {
+        "summary": "Recover incremental conversation changes",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "cursor", "in": "query", "description": "Opaque cursor returned by the previous sync response", "schema": { "type": "string", "maxLength": 64 } }
+        ],
+        "responses": {
+          "200": { "description": "Snapshot or delta with cursor, hasMore, conversation, messages, updates, receipts and stateChanged. Snapshots also include nextHistoryCursor." },
+          "400": { "description": "Invalid cursor or conversation ID" },
+          "404": { "description": "Conversation unavailable to this account" },
+          "429": { "description": "Sync rate limit exceeded" }
+        }
+      }
+    },
     "/conversations/{conversationId}/receipts": {
       "post": {
         "summary": "Acknowledge receipt or reading on the authenticated device",
