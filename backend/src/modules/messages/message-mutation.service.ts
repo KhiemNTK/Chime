@@ -1,3 +1,4 @@
+import { assertAllowed, ownedSubject } from '#app/modules/authorization/ability';
 import type { ClientSession, UpdateQuery } from 'mongoose';
 import type { ConversationRecord, MessageDocument, EntityId } from '#app/types/database';
 import mongoose from 'mongoose';
@@ -97,8 +98,15 @@ export const mutateMessage = async (
 
       const current = await loadMessage(conversationId, messageId, session);
       if (!current) throw new HttpError(404, 'Message not found in this conversation');
-      if (!current.senderId.equals(userId))
-        throw new HttpError(403, 'Only the sender can change this message');
+      assertAllowed(
+        { id: userId },
+        deleting ? 'delete' : 'edit',
+        ownedSubject('Message', {
+          senderId: String(current.senderId),
+          memberIds: conversation.participants.map(({ userId }) => String(userId)),
+        }),
+        'Only the sender can change this message',
+      );
       if (deleting && current.deletedAt) return publicMessage(current);
       if (current.deletedAt) throw new HttpError(409, 'This message has been deleted');
       if (!deleting && current.content === content) return publicMessage(current);

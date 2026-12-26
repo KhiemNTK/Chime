@@ -25,7 +25,7 @@ export const submitReport = async (req: Request, res: Response) => {
 };
 
 export const reviewQueue = async (req: Request, res: Response) => {
-  const page = await listReports(queueSchema.parse(req.query));
+  const page = await listReports(authenticatedUser(req)._id, queueSchema.parse(req.query));
   return res.set('Cache-Control', 'no-store').json(page);
 };
 

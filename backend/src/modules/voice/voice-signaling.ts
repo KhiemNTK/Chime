@@ -1,3 +1,4 @@
+import { assertAllowed, conversationSubject } from '#app/modules/authorization/ability';
 import { callKey, startSchema, signalSchema } from '#app/modules/voice/dto/voice-signaling.dto';
 import type { ChimeServer, ChimeSocket, VoiceAction } from '#app/types/realtime';
 import type { configureVoiceIce } from '#app/modules/voice/voice-ice';
@@ -79,6 +80,7 @@ export const registerVoiceCalls = (
       .lean();
     const recipient = conversation?.participants.find(({ userId: id }) => id.toString() !== userId);
     if (!recipient) throw new HttpError(403, 'Voice calls require a direct conversation');
+    if (conversation) assertAllowed({ id: userId }, 'read', conversationSubject(conversation));
     const calleeId = recipient.userId.toString();
     await requireDirectFriendship(userId, calleeId);
     const room = userRoom(calleeId);

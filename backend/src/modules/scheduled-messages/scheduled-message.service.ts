@@ -1,3 +1,9 @@
+import {
+  assertAllowed,
+  conversationSubject,
+  ownedSubject,
+  ownerScope,
+} from '#app/modules/authorization/ability';
 import mongoose from 'mongoose';
 import type { EntityId } from '#app/types/database';
 import { isDuplicateKey } from '#app/libs/mongoErrors';
@@ -56,7 +62,8 @@ export const createScheduledMessage = async (
           if (delay <= 0 || delay > maxScheduleDelayMs)
             throw new HttpError(400, 'Choose a time in the next 30 days');
 
-          await requireMessageConversation(conversationId, senderId, session);
+          const conversation = await requireMessageConversation(conversationId, senderId, session);
+          assertAllowed({ id: senderId }, 'scheduleMessage', conversationSubject(conversation));
           await requireMessageReply(conversationId, replyToId, session);
           const job = new ScheduledMessage({
             ...identity,
@@ -92,7 +99,7 @@ export const listScheduledMessages = async (
   const order = pending ? 1 : -1;
   const jobs = await ScheduledMessage.find({
     conversationId,
-    senderId,
+    ...ownerScope('senderId', senderId),
     ...(pending ? { status: 'pending' } : { completedAt: { $exists: true } }),
     ...(cursor && {
       $or: [
@@ -121,7 +128,16 @@ export const cancelScheduledMessage = async (
   senderId: EntityId,
   id: EntityId,
 ) => {
-  const identity = { _id: id, conversationId, senderId };
+  const identity = { _id: id, conversationId, ...ownerScope('senderId', senderId) };
+  const owned = await ScheduledMessage.findOne(identity).select('senderId').lean();
+  if (!owned) throw new HttpError(404, 'Scheduled message not found');
+  assertAllowed(
+    { id: senderId },
+    'cancel',
+    ownedSubject('ScheduledMessage', { senderId: String(owned.senderId) }),
+    'Scheduled message not found',
+    404,
+  );
   const cancelled = await ScheduledMessage.updateOne(
     { ...identity, status: 'pending' },
     {

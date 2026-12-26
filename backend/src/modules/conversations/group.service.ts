@@ -1,3 +1,4 @@
+import { assertAllowed, conversationSubject } from '#app/modules/authorization/ability';
 import type { GroupChangeInput } from '#app/modules/conversations/dto/conversation.dto';
 import type { ConversationDocument, EntityId } from '#app/types/database';
 import mongoose from 'mongoose';
@@ -30,9 +31,19 @@ export const updateGroup = (conversationId: EntityId, userId: EntityId, change: 
     const actorId = String(userId);
     const ownerId = String(conversation.group.ownerId ?? conversation.group.createdBy);
     const memberIds = new Set(conversation.participants.map(({ userId: id }) => String(id)));
-    if (change.action !== 'leave' && ownerId !== actorId) {
-      throw new HttpError(403, 'Only the group owner can make this change');
-    }
+    const action = {
+      rename: 'renameGroup',
+      'add-members': 'addMembers',
+      'remove-member': 'removeMembers',
+      'transfer-owner': 'transferOwnership',
+    } as const;
+    if (change.action !== 'leave')
+      assertAllowed(
+        { id: userId },
+        action[change.action],
+        conversationSubject(conversation),
+        'Only the group owner can make this change',
+      );
 
     let removedUserId;
     switch (change.action) {
@@ -72,6 +83,13 @@ export const updateGroup = (conversationId: EntityId, userId: EntityId, change: 
         if (actorId === ownerId && memberIds.size > 1) {
           throw new HttpError(409, 'Transfer ownership before leaving');
         }
+        assertAllowed(
+          { id: userId },
+          'leaveGroup',
+          conversationSubject(conversation),
+          'Transfer ownership before leaving',
+          409,
+        );
         removedUserId = actorId;
         removeParticipant(conversation, removedUserId);
         break;

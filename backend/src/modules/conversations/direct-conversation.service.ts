@@ -1,3 +1,5 @@
+import { subject } from '@casl/ability';
+import { assertAllowed } from '#app/modules/authorization/ability';
 import type { ClientSession } from 'mongoose';
 import type { EntityId } from '#app/types/database';
 import { isDuplicateKey } from '#app/libs/mongoErrors';
@@ -29,7 +31,15 @@ export const requireDirectFriendship = async (
           .select('_id')
           .lean()
       : await Friend.exists(filter).session(session ?? null);
-  if (!friendship) throw new HttpError(403, 'An active friendship is required');
+  assertAllowed(
+    { id: senderId },
+    'sendMessage',
+    subject('Friendship', {
+      memberIds: [sender, recipient],
+      status: friendship ? 'accepted' : 'unavailable',
+    }),
+    'An active friendship is required',
+  );
 };
 
 export const getOrCreateDirectConversation = async (

@@ -1,3 +1,4 @@
+import { assertAllowed, conversationSubject } from '#app/modules/authorization/ability';
 import type { ClientSession } from 'mongoose';
 import type { EntityId } from '#app/types/database';
 import Conversation from '#app/modules/conversations/conversation.model';
@@ -23,6 +24,7 @@ export const requireMessageConversation = async (
     .session(session);
   if (!conversation)
     throw new HttpError(404, 'Conversation not found or you are not a participant');
+  assertAllowed({ id: senderId }, 'sendMessage', conversationSubject(conversation));
   if (conversation.type === 'group') return conversation;
 
   const otherParticipant = conversation.participants.find(({ userId }) => !userId.equals(senderId));

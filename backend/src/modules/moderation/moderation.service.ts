@@ -1,3 +1,4 @@
+import { assertAllowed } from '#app/modules/authorization/ability';
 import type {
   ReportInput,
   ReportQueueQuery,
@@ -61,7 +62,14 @@ export const reportMessage = async (
   }
 };
 
-export const listReports = async ({ status, cursor }: ReportQueueQuery) => {
+export const listReports = async (actorId: EntityId, { status, cursor }: ReportQueueQuery) => {
+  const actor = await User.findById(actorId).select('role').lean();
+  assertAllowed(
+    { id: actorId, role: actor?.role },
+    'reviewReports',
+    'Report',
+    'Moderator access required',
+  );
   const reports = await MessageReport.find({ status, ...(cursor && { _id: { $lt: cursor } }) })
     .sort({ _id: -1 })
     .limit(pageSize + 1)
@@ -87,9 +95,13 @@ export const resolveReport = (
 ) =>
   mongoose.connection.transaction(
     async (session) => {
-      if (!(await User.exists({ _id: actorId, role: 'moderator' }).session(session))) {
-        throw new HttpError(403, 'Moderator access required');
-      }
+      const actor = await User.findById(actorId).select('role').session(session).lean();
+      assertAllowed(
+        { id: actorId, role: actor?.role },
+        'resolveReport',
+        'Report',
+        'Moderator access required',
+      );
       const report = await MessageReport.findById(reportId).session(session);
       if (!report) throw new HttpError(404, 'Report not found');
       if (report.status !== 'open') {

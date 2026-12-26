@@ -1,3 +1,4 @@
+import { conversationSubject, defineAbility } from '#app/modules/authorization/ability';
 import type { mongo } from 'mongoose';
 import mongoose from 'mongoose';
 import Conversation from '#app/modules/conversations/conversation.model';
@@ -56,10 +57,14 @@ export const dispatchMessageBatch = async (
         const conversation = byConversation.get(String(event.conversationId));
         const message = byMessage.get(String(event.messageId ?? event._id));
         if (!conversation || !message) continue;
+        const resource = conversationSubject(conversation);
         const recipients = new Set(event.recipients.map(String));
         const rooms = conversation.participants
           .map(({ userId }) => String(userId))
-          .filter((userId) => recipients.has(userId))
+          .filter(
+            (userId) =>
+              recipients.has(userId) && defineAbility({ id: userId }).can('read', resource),
+          )
           .map(userRoom);
         if (rooms.length)
           emitter

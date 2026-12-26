@@ -1,3 +1,4 @@
+import { assertAllowed, ownedSubject } from '#app/modules/authorization/ability';
 import type { FeedSubmission } from '#app/modules/feed/dto/feed.dto';
 import type { Model, FilterQuery, ClientSession, Types } from 'mongoose';
 import type { EntityId, PublicUser } from '#app/types/database';
@@ -37,9 +38,28 @@ export const requireVisiblePost = async (
 ) => {
   const post = await Post.findOne({ _id: postId, deletedAt: null }).session(session).lean();
   if (post) {
-    if (post.authorId.equals(userId)) return post;
+    if (post.authorId.equals(userId)) {
+      assertAllowed(
+        { id: userId },
+        'read',
+        ownedSubject('Post', { authorId: String(post.authorId) }),
+      );
+      return post;
+    }
     const [userA, userB] = getSortedIds(String(userId), String(post.authorId));
-    if (await Friend.exists({ userA, userB, status: 'accepted' }).session(session)) return post;
+    const friendship = await Friend.exists({ userA, userB, status: 'accepted' }).session(session);
+    assertAllowed(
+      { id: userId },
+      'read',
+      ownedSubject('Post', {
+        authorId: String(post.authorId),
+        friendIds: friendship ? [String(userId)] : [],
+        deleted: false,
+      }),
+      'Post not available',
+      404,
+    );
+    return post;
   }
   throw new HttpError(404, 'Post not available');
 };
@@ -95,6 +115,15 @@ export const createPost = (authorId: EntityId, { clientRequestId, content }: Fee
   createOnce(Post, { authorId, clientRequestId }, content);
 
 export const deletePost = async (postId: EntityId, authorId: EntityId) => {
+  const post = await Post.findOne({ _id: postId, authorId }).select('authorId').lean();
+  if (!post) throw new HttpError(404, 'Post not available');
+  assertAllowed(
+    { id: authorId },
+    'delete',
+    ownedSubject('Post', { authorId: String(post.authorId) }),
+    'Post not available',
+    404,
+  );
   const result = await Post.updateOne(
     { _id: postId, authorId, deletedAt: null },
     {

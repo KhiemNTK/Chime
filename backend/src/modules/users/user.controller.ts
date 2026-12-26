@@ -1,3 +1,4 @@
+import { systemPermissions } from '#app/modules/authorization/ability';
 import { usernameSchema } from '#app/modules/users/dto/user.dto';
 import { authenticatedUser } from '#app/modules/auth/auth.middleware';
 import type { Request, Response } from 'express';
@@ -21,7 +22,14 @@ export const authMe = async (req: Request, res: Response) => {
   try {
     const user = authenticatedUser(req);
 
-    return res.status(200).json({ user });
+    return res
+      .set('Cache-Control', 'no-store')
+      .json({
+        user: {
+          ...(user instanceof User ? user.toObject() : user),
+          permissions: systemPermissions({ id: user._id, role: user.role }),
+        },
+      });
   } catch (error) {
     console.error('Error fetching authenticated user:', error);
     res.status(500).json({ message: 'Server Error' });

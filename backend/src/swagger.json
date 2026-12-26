@@ -348,7 +348,53 @@
         "tags": [
           "Authentication"
         ],
-        "responses": {}
+        "responses": {
+          "200": {
+            "description": "Authenticated user profile including permissions.reviewReports, with Cache-Control no-store"
+          }
+        }
+      }
+    },
+    "/conversations/{conversationId}/permissions": {
+      "get": {
+        "summary": "Get current conversation capabilities",
+        "tags": ["Conversations"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current account capabilities with Cache-Control no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["permissions"],
+                  "properties": {
+                    "permissions": {
+                      "type": "object",
+                      "required": ["sendMessage", "scheduleMessage", "renameGroup", "addMembers", "removeMembers", "transferOwnership", "leaveGroup", "createChannel", "renameChannel", "manageChannelMembers"],
+                      "properties": {
+                        "sendMessage": { "type": "boolean" },
+                        "scheduleMessage": { "type": "boolean" },
+                        "renameGroup": { "type": "boolean" },
+                        "addMembers": { "type": "boolean" },
+                        "removeMembers": { "type": "boolean" },
+                        "transferOwnership": { "type": "boolean" },
+                        "leaveGroup": { "type": "boolean" },
+                        "createChannel": { "type": "boolean" },
+                        "renameChannel": { "type": "boolean" },
+                        "manageChannelMembers": { "type": "boolean" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid conversation ID" },
+          "404": { "description": "Conversation unavailable to this account" }
+        }
       }
     },
     "/users/search": {

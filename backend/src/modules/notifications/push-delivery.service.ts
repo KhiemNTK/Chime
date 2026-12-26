@@ -1,3 +1,4 @@
+import { conversationSubject, defineAbility } from '#app/modules/authorization/ability';
 import type { ClientSession, FilterQuery, InferSchemaType, Types } from 'mongoose';
 import type { PushSubscription as Device } from 'web-push';
 import type { EntityId, LeanConversation, MessageRecord, WithId } from '#app/types/database';
@@ -275,6 +276,9 @@ export const dispatchPushBatch = async ({
       active &&
       String(active.userId) === userId &&
       isPushEndpoint(subscription.endpoint) &&
+      conversation &&
+      userId &&
+      defineAbility({ id: userId }).can('read', conversationSubject(conversation)) &&
       eligibleSource;
     return { job, subscription, source, userId, valid };
   });

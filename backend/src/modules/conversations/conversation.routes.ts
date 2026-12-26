@@ -1,3 +1,4 @@
+import { getConversationPermissions } from '#app/modules/authorization/permissions.service';
 import {
   getMessageContext,
   getMessages,
@@ -80,6 +81,17 @@ const limitChannelWrites = rateLimit({
 router.post('/', validateCreateConversation, checkGroupFriendship, createConversation);
 router.get('/', getConversations);
 router.get('/:conversationId', getConversation);
+router.get('/:conversationId/permissions', async (req, res) => {
+  const user = authenticatedUser(req);
+  res
+    .set('Cache-Control', 'no-store')
+    .json({
+      permissions: await getConversationPermissions(
+        { id: user._id, role: user.role },
+        objectIdSchema.parse(req.params.conversationId),
+      ),
+    });
+});
 router.get('/:conversationId/channels', async (req, res) => {
   const groupId = objectIdSchema.parse(req.params.conversationId);
   res

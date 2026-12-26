@@ -1,3 +1,8 @@
+import {
+  assertAllowed,
+  conversationSubject,
+  defineAbility,
+} from '#app/modules/authorization/ability';
 import mongoose, { type ClientSession } from 'mongoose';
 import Conversation from '#app/modules/conversations/conversation.model';
 import { normalizeUnreadCounts } from '#app/modules/messages/message-presentation';
@@ -75,9 +80,11 @@ const channelSummary = (
 };
 
 export const listChannels = async (groupId: EntityId, userId: EntityId) => {
-  const group = await Conversation.findOne(rootGroup(groupId, userId)).select('group').lean();
+  const group = await Conversation.findOne(rootGroup(groupId, userId))
+    .select('type participants group')
+    .lean();
   if (!group?.group) throw new HttpError(404, 'Group not found');
-  const canManage = ownerOf(group.group) === String(userId);
+  const canManage = defineAbility({ id: userId }).can('createChannel', conversationSubject(group));
   const channels = await Conversation.find({
     'channel.groupId': groupId,
     'participants.userId': userId,
@@ -108,8 +115,12 @@ const runChannelChange = async <T>(
     return await mongoose.connection.transaction(async (session) => {
       const group = await Conversation.findOne(rootGroup(groupId, userId)).session(session);
       if (!group?.group) throw new HttpError(404, 'Group not found');
-      if (ownerOf(group.group) !== String(userId))
-        throw new HttpError(403, 'Only the group owner can manage channels');
+      assertAllowed(
+        { id: userId },
+        'createChannel',
+        conversationSubject(group),
+        'Only the group owner can manage channels',
+      );
       // Serialize membership changes, owner transfers and concurrent channel creation on the parent.
       await Conversation.updateOne(
         { _id: group._id },
@@ -192,11 +203,13 @@ export const updateChannel = (
     let members = participantIds(channel);
     let removed: string[] = [];
     if (input.action === 'rename') {
+      assertAllowed({ id: userId }, 'renameChannel', conversationSubject(channel));
       channel.group.name = input.name;
       channel.channel.nameKey = input.name.toLowerCase();
     } else {
       if (channel.channel.visibility !== 'private')
         throw new HttpError(400, 'Group channels follow group membership');
+      assertAllowed({ id: userId }, 'manageChannelMembers', conversationSubject(channel));
       members = privateMembers(group, input.memberIds);
       removed = setMembership(channel, members);
     }

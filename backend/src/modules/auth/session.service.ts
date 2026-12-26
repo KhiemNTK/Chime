@@ -1,3 +1,4 @@
+import { assertAllowed, ownedSubject, ownerScope } from '#app/modules/authorization/ability';
 import type { mongo, Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import Session from '#app/modules/auth/session.model';
@@ -11,7 +12,7 @@ export const activeSession = (userId: UserId, sessionId: string) =>
 
 export const listSessions = async (userId: UserId, currentId: string, before?: string) => {
   const sessions = await Session.find({
-    userId,
+    ...ownerScope('userId', userId),
     expiresAt: { $gt: new Date() },
     ...(before && { _id: { $lt: before } }),
   })
@@ -38,6 +39,7 @@ export const listSessions = async (userId: UserId, currentId: string, before?: s
 };
 
 export const deleteOtherSession = async (userId: UserId, currentId: string, sessionId: string) => {
+  assertAllowed({ id: userId }, 'delete', ownedSubject('Session', { userId: String(userId) }));
   if (sessionId === currentId) throw new HttpError(409, 'Use Sign out for the current session');
   // The owner filter makes missing and foreign sessions behave identically.
   const deleted = await Session.findOneAndDelete({ _id: sessionId, userId }).select('_id').lean();

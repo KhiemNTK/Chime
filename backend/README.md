@@ -14,6 +14,13 @@
 - Place request schemas and response contracts in each feature's `dto/` directory, using the `*.dto.ts` suffix. Derive input types with `z.output` where services consume parsed data. See the [voice call history DTO](./src/modules/voice/dto/call-history.dto.ts).
 - Keep shared identifiers, pagination and HTTP errors in `src/shared`. Mount routes in `server.ts`, and import only the specific schema, service or handler a module needs.
 
+## Authorization
+
+- CASL policies live with the conversation, message, feed and session modules. The authorization module builds an ability for the current actor and converts database resources into explicit subjects. Missing account roles behave as members, and legacy group ownership falls back to the creator.
+- Membership and ownership filters restrict database queries before pagination. Services check protected actions independently of their REST routes. Report queue access loads the current moderator role, while message delivery checks current membership and friendship in its transaction. Workers use the same send access service as HTTP sends.
+- `GET /api/users/me` includes `user.permissions.reviewReports`. `GET /api/conversations/:conversationId/permissions` returns `permissions` with send, schedule, group and channel capabilities for that account. Both responses use `Cache-Control: no-store`. The frontend refreshes conversation capabilities after group changes, reconnection and denied operations.
+- The permission matrix covers group ownership, private channel membership, message authorship, moderator review, owned device sessions and schedules, and friends-only feed access. Role and membership changes remain in MongoDB. Deploy the updated backend before the frontend.
+
 ## Device sessions
 
 - `GET /api/auth/sessions?before=<cursor>` lists up to 20 active browser sessions for the signed-in account. `DELETE /api/auth/sessions/:sessionId` revokes another session and is safe to retry. Use sign-out for the current session.

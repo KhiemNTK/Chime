@@ -1,3 +1,8 @@
+import {
+  assertAllowed,
+  conversationSubject,
+  memberScope,
+} from '#app/modules/authorization/ability';
 import type { FilterQuery } from 'mongoose';
 import type { CreateConversationInput } from '#app/modules/conversations/dto/conversation.dto';
 import type { ConversationRecord, EntityId, PublicUser } from '#app/types/database';
@@ -118,7 +123,7 @@ export const getConversationsService = async (
   cursor?: [Date | null, string],
 ) => {
   const filter = {
-    'participants.userId': userId,
+    ...memberScope(userId),
     'channel.groupId': { $exists: false },
     $and: [{ $or: [{ type: 'group' }, { 'participants.1': { $exists: true } }] }],
   };
@@ -167,7 +172,7 @@ export const getConversationsService = async (
 export const getConversationService = async (userId: EntityId, conversationId: EntityId) => {
   const conversation = await Conversation.findOne({
     _id: conversationId,
-    'participants.userId': userId,
+    ...memberScope(userId),
   })
     .select(`${sidebarFields} unreadCounts.${userId}`)
     .populate(sidebarParticipants)
@@ -177,14 +182,14 @@ export const getConversationService = async (userId: EntityId, conversationId: E
 };
 
 export const requireConversationMember = async (conversationId: EntityId, userId: EntityId) => {
-  const isParticipant = await Conversation.exists({
-    _id: conversationId,
-    'participants.userId': userId,
-  });
+  const conversation = await Conversation.findOne({ _id: conversationId, ...memberScope(userId) })
+    .select('type participants group channel')
+    .lean();
 
-  if (!isParticipant) {
+  if (!conversation) {
     throw new HttpError(403, 'Access denied: You are not a participant');
   }
+  assertAllowed({ id: userId }, 'read', conversationSubject(conversation));
 };
 
 export const markAsSeenService = async (
@@ -204,7 +209,7 @@ export const markAsSeenService = async (
   const isParticipant = conversation.participants?.some(
     (p) => p.userId.toString() === userId.toString(),
   );
-  if (!isParticipant) {
+  if (!conversation) {
     throw new HttpError(403, 'Access denied: You are not a participant');
   }
 
@@ -222,7 +227,7 @@ export const markAsSeenService = async (
   const updated = await Conversation.findOneAndUpdate(
     {
       _id: conversationId,
-      'participants.userId': userId,
+      ...memberScope(userId),
       'lastMessage._id': currentMessageId,
       $or: [{ seenBy: { $ne: userId } }, { [unreadPath]: { $gt: 0 } }],
     },
@@ -242,7 +247,7 @@ export const markAsSeenService = async (
     updated ??
     (await Conversation.findOne({
       _id: conversationId,
-      'participants.userId': userId,
+      ...memberScope(userId),
       'lastMessage._id': currentMessageId,
     })
       .select(fields)
