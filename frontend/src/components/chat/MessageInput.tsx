@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import EmojiPicker from "./EmojiPicker";
+import ScheduledMessagesDialog from "./ScheduledMessagesDialog";
 
 const maxContentLength = 2000;
 const maxAttachmentSize = 10 * 1024 * 1024;
@@ -197,6 +198,17 @@ const MessageInput = ({
         >
           <Send className="size-4" />
         </Button>
+        <ScheduledMessagesDialog
+          conversationId={selectedConvo._id}
+          draft={value}
+          replyToId={replyId}
+          disabledReason={file ? "Remove the attachment to schedule this draft." : replyingTo?.deletedAt ? "The original message was deleted." : undefined}
+          onScheduled={() => {
+            setValue("");
+            setFileError("");
+            onClearReply();
+          }}
+        />
       </div>
     </form>
   );
