@@ -1,4 +1,4 @@
-import type { Conversation, GroupChange, Message, MessageContext, PendingMessage, ReadReceipt } from "./chat";
+import type { Conversation, GroupChange, HistoryDirection, Message, MessageContext, MessageWindow, PendingMessage, ReadReceipt } from "./chat";
 import type { User } from "./user";
 import type { Socket } from "socket.io-client";
 export interface AuthState {
@@ -33,11 +33,7 @@ export interface ChatState {
   conversations: Conversation[];
   messages: Record<
     string,
-    {
-      items: Message[];
-      hasMore: boolean; //infinite-scroll
-      nextCursor?: string | null; //partition
-    }
+    MessageWindow
   >;
   activeConversationId: string | null;
   initialMessageContext?: { conversationId: string; context: MessageContext };
@@ -47,7 +43,6 @@ export interface ChatState {
   nextConversationCursor: string | null;
   conversationPageLoading: boolean;
   conversationPageError: boolean;
-  messageLoading: boolean;
   syncStatus: "idle" | "syncing" | "offline" | "error";
   reset: () => void;
 
@@ -58,7 +53,7 @@ export interface ChatState {
   refreshGroup: (change: GroupChange) => Promise<void>;
   removeGroupAccess: (change: GroupChange) => void;
   loadMoreConversations: () => Promise<void>;
-  fetchMessages: (conversationId?: string) => Promise<void>;
+  fetchMessages: (conversationId?: string, direction?: HistoryDirection) => Promise<void>;
   syncAfterConnect: () => Promise<void>;
   syncConversation: (id: string) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;

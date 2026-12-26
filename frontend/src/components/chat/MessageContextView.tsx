@@ -1,12 +1,20 @@
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import { isAxiosError } from "axios";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { applyMessageUpdates } from "@/lib/chat.utils";
-import type { Conversation, Message, MessageContext } from "@/types/chat";
-import MessageItem from "./MessageItem";
+import { mergeHistoryPage } from "@/lib/messageWindow";
+import { chatService } from "@/services/chatService";
+import type {
+  Conversation,
+  HistoryDirection,
+  Message,
+  MessageContext,
+  MessageWindow,
+} from "@/types/chat";
+import VirtualMessageList from "./VirtualMessageList";
 
 export default function MessageContextView({
   conversation,
@@ -19,22 +27,108 @@ export default function MessageContextView({
   context: MessageContext;
   onBack: () => void;
   onReply: (message: Message) => void;
-  onOpenContext: (messageId: string) => void;
+  onOpenContext: (id: string) => void;
 }) {
   const userId = useAuthStore((state) => state.user?._id);
-  const anchor = useRef<HTMLDivElement>(null);
+  const offline = useAuthStore((state) => state.offlineSession);
   const updates = useChatStore((state) => state.messageUpdates);
-  const messages = context.messages.map((message) => ({
-    ...applyMessageUpdates(message, updates),
-    isOwn: message.senderId === userId,
+  const [page, setPage] = useState<MessageWindow>(() => ({
+    items: context.messages,
+    nextCursor: context.olderCursor ?? null,
+    hasMore: !!context.olderCursor,
+    newerCursor: context.newerCursor ?? null,
   }));
-  const newestFirst = [...messages].reverse();
-
-  useLayoutEffect(() => {
-    anchor.current?.scrollIntoView({ block: "center" });
-    anchor.current?.focus({ preventScroll: true });
-  }, [context]);
-
+  const [source, setSource] = useState({ context, version: 0 });
+  // A newly authorized context response replaces pages that may predate a sync reset.
+  if (source.context !== context) {
+    setSource({ context, version: source.version + 1 });
+    setPage({ items: context.messages, nextCursor: context.olderCursor ?? null,
+      hasMore: !!context.olderCursor, newerCursor: context.newerCursor ?? null });
+  }
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => { pending.current?.abort(); pending.current = null; }, [context]);
+  const messages = useMemo(() => {
+    const refreshed = Object.fromEntries(
+      context.messages.map((message) => [message._id, message]),
+    );
+    return page.items.map((message) => ({
+      ...applyMessageUpdates(applyMessageUpdates(message, refreshed), updates),
+      isOwn: message.senderId === userId,
+    }));
+  }, [page.items, updates, context.messages, userId]);
+  const newerCursor =
+    page.newerCursor ??
+    ((conversation.messageSequence ?? 0) > (page.items.at(-1)?.sequence ?? 0)
+      ? page.items.at(-1)?._id
+      : null);
+  const load = useCallback(
+    async (direction: HistoryDirection) => {
+      if (pending.current || !userId || offline) return;
+      const cursor =
+        direction === "latest"
+          ? undefined
+          : direction === "older"
+            ? page.nextCursor
+            : newerCursor;
+      if (direction !== "latest" && !cursor) return;
+      const controller = new AbortController();
+      pending.current = controller;
+      setPage((current) => ({
+        ...current,
+        loading: direction,
+        error: undefined,
+      }));
+      try {
+        const result = await chatService.fetchMessages(
+          conversation._id,
+          cursor ?? undefined,
+          direction === "newer" ? "newer" : "older",
+          controller.signal,
+        );
+        if (
+          controller.signal.aborted ||
+          useAuthStore.getState().user?._id !== userId
+        )
+          return;
+        setPage((current) =>
+          mergeHistoryPage(current, result.messages, result.cursor, direction),
+        );
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          useAuthStore.getState().user?._id !== userId
+        )
+          return;
+        if (
+          isAxiosError(error) &&
+          [403, 404].includes(error.response?.status ?? 0)
+        ) {
+          useChatStore
+            .getState()
+            .removeGroupAccess({
+              conversationId: conversation._id,
+              revision: conversation.group?.revision ?? 0,
+              groupId: conversation.channel?.groupId,
+            });
+          onBack();
+        } else setPage((current) => ({ ...current, error: direction }));
+      } finally {
+        if (pending.current === controller) pending.current = null;
+        if (!controller.signal.aborted)
+          setPage((current) => ({ ...current, loading: undefined }));
+      }
+    },
+    [
+      conversation._id,
+      conversation.group?.revision,
+      conversation.channel?.groupId,
+      offline,
+      onBack,
+      page.nextCursor,
+      newerCursor,
+      userId,
+    ],
+  );
   return (
     <section
       aria-label="Message context"
@@ -43,40 +137,25 @@ export default function MessageContextView({
       <div className="flex items-center justify-between gap-2 border-b bg-background px-4 py-2">
         <h3 className="text-sm font-medium">Message context</h3>
         <Button variant="outline" size="sm" onClick={onBack}>
-          <ArrowLeft />
-          Back to chat
+          <ArrowLeft /> Back to chat
         </Button>
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
-        {messages.map((message, index) => {
-          const selected = message._id === context.anchorId;
-          return (
-            <div
-              key={message._id}
-              className={cn(
-                selected &&
-                  "rounded-lg bg-primary/10 p-2 ring-1 ring-primary/50",
-              )}
-              ref={selected ? anchor : undefined}
-              tabIndex={selected ? -1 : undefined}
-              aria-label={selected ? "Selected message" : undefined}
-            >
-              {selected && (
-                <span className="block text-sm font-medium text-primary">
-                  Selected message
-                </span>
-              )}
-              <MessageItem
-                message={message}
-                index={messages.length - 1 - index}
-                messages={newestFirst}
-                selectedConvo={conversation}
-                onReply={onReply}
-                onOpenContext={onOpenContext}
-              />
-            </div>
-          );
-        })}
+      <div className="min-h-0 flex-1">
+        <VirtualMessageList
+          key={source.version}
+          conversation={conversation}
+          messages={messages}
+          anchorId={context.anchorId}
+          positionKey={`${userId}:${conversation._id}:context:${context.anchorId}`}
+          hasOlder={page.hasMore}
+          hasNewer={!!newerCursor}
+          loading={page.loading}
+          error={page.error}
+          offline={offline}
+          onLoad={load}
+          onReply={onReply}
+          onOpenContext={onOpenContext}
+        />
       </div>
     </section>
   );

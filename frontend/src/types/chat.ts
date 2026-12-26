@@ -162,6 +162,18 @@ export interface GroupMessageSearchPage {
 export interface MessageContext {
   anchorId: string;
   messages: Message[];
+  olderCursor?: string | null;
+  newerCursor?: string | null;
+}
+
+export type HistoryDirection = 'older' | 'newer' | 'latest';
+export interface MessageWindow {
+  items: Message[];
+  nextCursor?: string | null;
+  hasMore: boolean;
+  newerCursor?: string | null;
+  loading?: HistoryDirection;
+  error?: HistoryDirection;
 }
 
 export interface ConversationSyncPage {

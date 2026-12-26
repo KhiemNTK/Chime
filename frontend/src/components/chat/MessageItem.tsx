@@ -9,11 +9,12 @@ import MessageAttachment from "./MessageAttachment";
 import MessageActions from "./MessageActions";
 import { Link } from "react-router";
 import { FileText } from "lucide-react";
+import { memo } from 'react';
 
 interface MessageItemProps {
   message: Message;
-  index: number;
-  messages: Message[];
+  olderMessage?: Message;
+  newerMessage?: Message;
   selectedConvo: Conversation;
   onReply: (message: Message) => void;
   onOpenContext: (messageId: string) => void;
@@ -21,8 +22,8 @@ interface MessageItemProps {
 
 const MessageItem = ({
   message,
-  index,
-  messages,
+  olderMessage: prev,
+  newerMessage: next,
   selectedConvo,
   onReply,
   onOpenContext,
@@ -36,10 +37,6 @@ const MessageItem = ({
     (reader) => (typeof reader === "string" ? reader : reader._id) !== message.senderId,
   );
   const status = readBy.length || legacyRead ? "Read" : deliveredTo.length ? "Delivered" : "Sent";
-  // messages is ordered newest at index 0, oldest at the end.
-  const prev = index + 1 < messages.length ? messages[index + 1] : undefined; // older message
-  const next = index > 0 ? messages[index - 1] : undefined; // newer message
-
   const isShowTime =
     !prev ||
     new Date(message.createdAt).getTime() - new Date(prev.createdAt).getTime() >
@@ -59,7 +56,7 @@ const MessageItem = ({
   const reply = message.replyTo;
 
   return (
-    <div ref={readRef} className="flex flex-col w-full">
+    <div ref={readRef} data-message-id={message._id} className="flex flex-col w-full">
       {/* time */}
       {isShowTime && (
         <span className="flex justify-center text-xs text-muted-foreground px-1">
@@ -69,7 +66,7 @@ const MessageItem = ({
 
       <div
         className={cn(
-          "flex gap-2 message-bounce mt-1",
+          "flex gap-2 mt-1",
           message.isOwn ? "justify-end" : "justify-start",
         )}
       >
@@ -183,4 +180,4 @@ const MessageItem = ({
   );
 };
 
-export default MessageItem;
+export default memo(MessageItem);

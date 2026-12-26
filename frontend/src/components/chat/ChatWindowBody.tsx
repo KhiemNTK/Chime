@@ -1,167 +1,78 @@
+import { useCallback, useMemo } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "@/stores/useChatStore";
 import { useAuthStore } from "@/stores/useAuthStore";
+import type { HistoryDirection, Message } from "@/types/chat";
+import VirtualMessageList from "./VirtualMessageList";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
-import MessageItem from "./MessageItem";
-import { useLayoutEffect, useRef } from "react";
-import InfiniteScroll from "react-infinite-scroll-component";
-import { Button } from "@/components/ui/button";
-import type { Message } from "@/types/chat";
 
-const ChatWindowBody = ({ onReply, onOpenContext }: {
+export default function ChatWindowBody({
+  onReply,
+  onOpenContext,
+}: {
   onReply: (message: Message) => void;
-  onOpenContext: (messageId: string) => void;
-}) => {
+  onOpenContext: (id: string) => void;
+}) {
+  const userId = useAuthStore((state) => state.user?._id);
   const offline = useAuthStore((state) => state.offlineSession);
   const {
-    activeConversationId,
-    conversations,
-    messages: allMessages,
-    outgoingMessages,
+    id,
+    conversation,
+    page,
+    outgoing,
     fetchMessages,
     retryMessage,
     dismissFailedMessage,
-  } = useChatStore();
-  const messages = allMessages[activeConversationId!]?.items ?? [];
-  const pendingMessages = Object.values(outgoingMessages).filter(
-    (message) => message.conversationId === activeConversationId,
+  } = useChatStore(
+    useShallow((state) => ({
+      id: state.activeConversationId,
+      conversation: state.conversations.find(
+        ({ _id }) => _id === state.activeConversationId,
+      ),
+      page: state.activeConversationId
+        ? state.messages[state.activeConversationId]
+        : undefined,
+      outgoing: state.outgoingMessages,
+      fetchMessages: state.fetchMessages,
+      retryMessage: state.retryMessage,
+      dismissFailedMessage: state.dismissFailedMessage,
+    })),
   );
-  const reversedMessages = [...messages].reverse();
-  const hasMore = allMessages[activeConversationId!]?.hasMore ?? false;
-  const selectedConvo = conversations.find((c) => c._id === activeConversationId);
-  const key = `chat-scroll-${activeConversationId}`;
-
-  // ref
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // scroll to bottom when load convo or new message is added
-  useLayoutEffect(() => {
-    if (!messagesEndRef.current) return;
-
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [activeConversationId, messages.length, pendingMessages.length]);
-
-  const fetchMoreMessages = async () => {
-    if (!activeConversationId) {
-      return;
-    }
-
-    try {
-      await fetchMessages(activeConversationId);
-    } catch (error) {
-      console.error("Error when fetching more messages", error);
-    }
-  };
-
-  const handleScrollSave = () => {
-    const container = containerRef.current;
-    if (!container || !activeConversationId) {
-      return;
-    }
-
-    sessionStorage.setItem(
-      key,
-      JSON.stringify({
-        scrollTop: container.scrollTop,
-        scrollHeight: container.scrollHeight,
-      })
-    );
-  };
-
-  useLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const item = sessionStorage.getItem(key);
-
-    if (item) {
-      const { scrollTop } = JSON.parse(item);
-      requestAnimationFrame(() => {
-        container.scrollTop = scrollTop;
-      });
-    }
-  }, [messages.length, key]);
-
-  if (!selectedConvo) {
-    return <ChatWelcomeScreen />;
-  }
-
-  if (!messages.length && !pendingMessages.length) {
+  const pending = useMemo(
+    () =>
+      Object.values(outgoing)
+        .filter((item) => item.conversationId === id)
+        .sort((a, b) => (a.queuedAt ?? 0) - (b.queuedAt ?? 0)),
+    [outgoing, id],
+  );
+  const load = useCallback(
+    (direction: HistoryDirection) => fetchMessages(id ?? undefined, direction),
+    [fetchMessages, id],
+  );
+  if (!conversation) return <ChatWelcomeScreen />;
+  if (!page?.items.length && !pending.length)
     return (
-      <div className="flex h-full items-center justify-center text-muted-foreground ">
+      <div className="flex h-full items-center justify-center text-muted-foreground">
         {offline ? "No cached messages on this device." : "No messages yet."}
       </div>
     );
-  }
-
   return (
-    <div className="p-4 bg-primary-foreground h-full flex flex-col overflow-hidden">
-      <div
-        id="scrollableDiv"
-        ref={containerRef}
-        onScroll={handleScrollSave}
-        className="flex flex-col-reverse overflow-y-auto overflow-x-hidden beautiful-scrollbar"
-      >
-        <div ref={messagesEndRef}></div>
-        {pendingMessages.length > 0 && (
-          <div className="flex flex-col items-end gap-3 pt-2" aria-live="polite">
-            {pendingMessages.map((message) => (
-              <div key={message.clientMessageId} className="flex max-w-xs flex-col items-end gap-1 lg:max-w-md">
-                <div className="chat-bubble-sent wrap-break-word rounded-lg px-3 py-2 text-sm opacity-80">
-                  {message.content && <p>{message.content}</p>}
-                  {message.file && <p className="break-all">{message.file.name}</p>}
-                </div>
-                {message.status === "sending" ? (
-                  <span role="status" className="text-xs text-muted-foreground">
-                    {message.file && !message.attachmentId
-                      ? `Uploading… ${message.uploadProgress ?? 0}%`
-                      : "Sending…"}
-                  </span>
-                ) : message.status === "saving" || message.status === "queued" ? (
-                  <span role="status" className="text-xs text-muted-foreground">
-                    {message.status === "saving" ? "Saving on this device…" : "Queued for delivery"}
-                  </span>
-                ) : (
-                  <>
-                    <span className="text-right text-xs text-destructive">{message.error ?? "Failed to send"}</span>
-                    <div className="flex gap-1">
-                      <Button type="button" variant="ghost" size="xs" onClick={() => dismissFailedMessage(message.clientMessageId)}>Dismiss</Button>
-                      <Button type="button" variant="outline" size="xs" onClick={() => retryMessage(message.clientMessageId)}>Retry</Button>
-                    </div>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-        <InfiniteScroll
-          dataLength={messages.length}
-          next={fetchMoreMessages}
-          hasMore={hasMore}
-          scrollableTarget="scrollableDiv"
-          loader={<p>Loading...</p>}
-          inverse={true}
-          style={{
-            display: "flex",
-            flexDirection: "column-reverse",
-            overflow: "visible",
-          }}
-        >
-          {reversedMessages.map((message, index) => (
-            <MessageItem
-              key={message._id ?? index}
-              message={message}
-              index={index}
-              messages={reversedMessages}
-              selectedConvo={selectedConvo}
-              onReply={onReply}
-              onOpenContext={onOpenContext}
-            />
-          ))}
-        </InfiniteScroll>
-      </div>
-    </div>
+    <VirtualMessageList
+      key={conversation._id}
+      conversation={conversation}
+      messages={page?.items ?? []}
+      positionKey={`${userId}:${conversation._id}:chat`}
+      pending={pending}
+      hasOlder={page?.hasMore}
+      hasNewer={!!page?.newerCursor}
+      loading={page?.loading}
+      error={page?.error}
+      offline={offline}
+      onLoad={load}
+      onReply={onReply}
+      onOpenContext={onOpenContext}
+      onRetry={retryMessage}
+      onDismiss={dismissFailedMessage}
+    />
   );
-};
-
-export default ChatWindowBody;
+}

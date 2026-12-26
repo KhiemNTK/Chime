@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Paperclip } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { chatService } from "@/services/chatService";
@@ -16,8 +16,20 @@ export default function MessageAttachment({
   const [preview, setPreview] = useState<string>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
 
   const open = async (disposition: "preview" | "download") => {
+    if (pending) return;
+    const controller = new AbortController();
+    request.current = controller;
+    if (disposition === "preview") {
+      setPreview(undefined);
+      setShowPreview(true);
+      setLoaded(false);
+    }
     setPending(true);
     setError("");
     try {
@@ -25,7 +37,9 @@ export default function MessageAttachment({
         conversationId,
         messageId,
         disposition,
+        controller.signal,
       );
+      if (controller.signal.aborted) return;
       if (disposition === "preview") {
         setPreview(url);
       } else {
@@ -35,9 +49,10 @@ export default function MessageAttachment({
         link.click();
       }
     } catch {
+      if (controller.signal.aborted) return;
       setError("Couldn't open the attachment. Try again.");
     } finally {
-      setPending(false);
+      if (!controller.signal.aborted) setPending(false);
     }
   };
 
@@ -54,20 +69,47 @@ export default function MessageAttachment({
           </p>
         </div>
       </div>
-      {preview && (
-        <img
-          alt={attachment.name}
-          src={preview}
-          referrerPolicy="no-referrer"
-          className="max-h-64 max-w-full rounded object-contain"
-          onError={() => {
-            setPreview(undefined);
-            setError("Couldn't load the image preview.");
-          }}
-        />
+      {showPreview && (
+        <div
+          className="relative aspect-[4/3] w-64 max-w-full overflow-hidden rounded bg-muted"
+          aria-busy={!loaded && !error}
+        >
+          {!loaded && !error && (
+            <span
+              role="status"
+              className="absolute inset-0 flex items-center justify-center text-xs"
+            >
+              Loading image…
+            </span>
+          )}
+          {error && (
+            <p
+              role="alert"
+              className="absolute inset-0 flex items-center justify-center p-3 text-xs"
+            >
+              {error}
+            </p>
+          )}
+          {preview && (
+            <img
+              alt={attachment.name}
+              src={preview}
+              width={256}
+              height={192}
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 h-full w-full object-contain"
+              onLoad={() => setLoaded(true)}
+              onError={() => {
+                setPreview(undefined);
+                setError("Couldn't load the image preview.");
+              }}
+            />
+          )}
+        </div>
       )}
       <div className="flex flex-wrap gap-2">
-        {attachment.contentType.startsWith("image/") && !preview && (
+        {attachment.contentType.startsWith("image/") && (
           <Button
             type="button"
             size="xs"
@@ -75,7 +117,7 @@ export default function MessageAttachment({
             disabled={pending}
             onClick={() => void open("preview")}
           >
-            View image
+            {preview ? "Reload image" : "View image"}
           </Button>
         )}
         <Button
@@ -88,12 +130,12 @@ export default function MessageAttachment({
           <Download /> Download
         </Button>
       </div>
-      {pending && (
+      {pending && !showPreview && (
         <p role="status" className="text-xs">
           Opening attachment…
         </p>
       )}
-      {error && (
+      {error && !showPreview && (
         <p role="alert" className="text-xs">
           {error}
         </p>

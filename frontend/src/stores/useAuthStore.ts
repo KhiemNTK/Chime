@@ -8,6 +8,7 @@ import { useChatStore } from "./useChatStore";
 import { isTemporaryHttpError } from "@/lib/httpErrors";
 import { messageOutbox } from "@/lib/messageOutbox";
 import { chatSyncCache } from "@/lib/chatSyncCache";
+import { timelinePositions } from '@/lib/timelinePosition';
 
 let sessionGeneration = 0;
 let refreshRequest: Promise<void> | undefined;
@@ -22,6 +23,8 @@ export const useAuthStore = create<AuthState>()(
 
       offlineSession: false,
       clearState: () => {
+        const userId = get().user?._id;
+        if (userId) timelinePositions.clear(userId);
         sessionGeneration++;
         refreshRequest = undefined;
         set({ accessToken: null, user: null, loading: false, offlineSession: false });

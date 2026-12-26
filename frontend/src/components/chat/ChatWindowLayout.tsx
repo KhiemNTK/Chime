@@ -22,7 +22,6 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
 }) => {
   const permissions = useLoadConversationPermissions(conversation._id, conversation.channel?.groupId);
   const messagePage = useChatStore((state) => state.messages[conversation._id]);
-  const loading = useChatStore((state) => state.messageLoading);
   const syncing = useChatStore((state) => state.syncStatus === "syncing");
   const syncConversation = useChatStore((state) => state.syncConversation);
   useEffect(() => { void syncConversation(conversation._id); }, [conversation._id, syncConversation]);
@@ -89,7 +88,7 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
     };
   }, [contextId, conversation._id, openContext, socket]);
 
-  if ((loading || syncing) && !messagePage && !context) {
+  if (((syncing && !messagePage) || (messagePage?.loading && !messagePage.items.length)) && !context) {
     return <ChatWindowSkeleton />;
   }
 
@@ -108,9 +107,10 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
       {conversation.type === "group" && <GroupChannels conversation={conversation} />}
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto bg-primary-foreground">
+      <div className="min-h-0 flex-1 overflow-hidden bg-primary-foreground">
         {context ? (
           <MessageContextView
+            key={context.anchorId}
             conversation={conversation}
             context={context}
             onBack={closeContext}

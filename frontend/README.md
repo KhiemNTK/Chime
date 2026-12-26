@@ -79,3 +79,26 @@ Open a conversation while signed in before going offline. In a production build 
 Text and text replies go into an IndexedDB queue scoped to the signed-in account. The queue survives reloads. An open Chime tab sends it in order once the browser has a connection and Chime has verified the session. Retries use the original `clientMessageId` and the existing server-side duplicate protection. Temporary failures retry with increasing delays. Other errors show Retry and Dismiss.
 
 Attachments still require a connection. Signing out clears the account's queue from the browser. The first load of the app needs a connection.
+
+## Large conversation histories
+
+The main chat and search/reply context use the MIT `react-virtuoso` package for variable-height rows. Pagination loads older or newer messages through exclusive server cursors. Each in-memory conversation window keeps at most 500 messages. Evicted edges remain reloadable. Realtime messages do not append across a missing history segment, and replacement sync snapshots invalidate outdated windows.
+
+The list follows incoming messages while at the bottom, retains the reading anchor on prepend, and provides a Latest messages button when browsing history. Image previews reserve a responsive 4:3 frame before the image response arrives. Read receipts still depend on actual viewport visibility and foreground focus.
+
+The browser suite builds a separate production fixture outside `dist`, exercises the actual components/store and benchmarks full rendering against virtualization with identical message rows. It does not use the real backend, S3 or customer data. Backend pagination and access regressions are covered separately in `backend/test/history.test.ts`.
+
+```powershell
+# From frontend. Install the test browser once.
+npm exec -- playwright install chromium
+npm run test:timeline
+
+# Optional on a Windows machine with Google Chrome already installed
+$env:CHIME_TEST_BROWSER = "chrome"
+npm run test:timeline
+
+# Run only the reproducible benchmark
+npm run benchmark:timeline
+```
+
+The report `test-results/**/timeline-metrics.json` contains raw samples and medians for three trials per case, viewport, browser and machine details. Metrics include initial fixture render time, JavaScript heap after GC, DOM nodes and rAF frame intervals during a three-second programmatic scroll. rAF cadence is a proxy rather than compositor FPS. Heap is not total browser memory, and initial render excludes dataset generation and network latency. CI uploads the results as an artifact. Local `test-results/` is ignored by Git.

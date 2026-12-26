@@ -1,5 +1,6 @@
 import { chatSyncCache, type ChatCheckpoint } from "@/lib/chatSyncCache";
 import { mergeChatSync } from "@/lib/mergeChatSync";
+import { boundMessageWindow, mergeHistoryPage } from '@/lib/messageWindow';
 import { receiveMessages } from "@/lib/messageReceipts";
 import { useMessageReceiptStore } from "@/stores/useMessageReceiptStore";
 import { resetMessageReceipts, forgetConversationReceipts } from "@/lib/messageReceipts";
@@ -17,6 +18,7 @@ import { applyMessageUpdates, appendMessage, clearConfirmedMessages, compareConv
 
 const syncRequests = new Map<string, { promise: Promise<void>; controller: AbortController }>();
 const syncFailures = new Set<string>();
+const historyRequests = new Map<string, AbortController>();
 let cacheWarningShown = false;
 let conversationRequest: Promise<void> | undefined;
 let refreshQueued = false;
@@ -223,7 +225,6 @@ export const useChatStore = create<ChatState>()(
       nextConversationCursor: null,
       conversationPageLoading: false,
       conversationPageError: false,
-      messageLoading: false,
       syncStatus: "idle",
 
       setActiveConversation: (id) => set({ activeConversationId: id, initialMessageContext: undefined }),
@@ -251,6 +252,8 @@ export const useChatStore = create<ChatState>()(
       },
 
       reset: () => {
+        for (const controller of historyRequests.values()) controller.abort();
+        historyRequests.clear();
         for (const request of syncRequests.values()) request.controller.abort();
         syncRequests.clear();
         syncFailures.clear();
@@ -277,7 +280,6 @@ export const useChatStore = create<ChatState>()(
           nextConversationCursor: null,
           conversationPageLoading: false,
           conversationPageError: false,
-          messageLoading: false,
         });
       },
 
@@ -393,6 +395,8 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const messages = { ...state.messages };
           for (const id of removed) {
+            historyRequests.get(id)?.abort();
+            historyRequests.delete(id);
             syncFailures.delete(id);
             syncRequests.get(id)?.controller.abort();
             delete messages[id];
@@ -417,7 +421,6 @@ export const useChatStore = create<ChatState>()(
               ? (parentId && state.conversations.some(({ _id }) => _id === parentId) ? parentId : null)
               : state.activeConversationId,
             initialMessageContext: isActive ? undefined : state.initialMessageContext,
-            messageLoading: isActive ? false : state.messageLoading,
           };
         });
         if (parentId && get().activeConversationId === parentId && !get().messages[parentId]) {
@@ -476,7 +479,7 @@ export const useChatStore = create<ChatState>()(
               const before = get().conversations.find(({ _id }) => _id === id);
               const page = await chatService.syncConversation(id, checkpoint?.cursor, controller.signal);
               if (!valid()) return;
-              const current = get().messages[id];
+              const current = get().messages[id]?.newerCursor ? undefined : get().messages[id];
               if (checkpoint && current) checkpoint = { ...checkpoint, messages: current.items, nextHistoryCursor: current.nextCursor ?? null };
               const next = mergeChatSync(userId, page, checkpoint, current?.items);
               if (get().activeConversationId === id) next.lastAccessedAt = Date.now();
@@ -513,12 +516,21 @@ export const useChatStore = create<ChatState>()(
                   if ((previous && (message.revision ?? 0) > (previous.revision ?? 0)) ||
                       (!previous && (message.sequence ?? 0) > (page.conversation.messageSequence ?? 0))) items.set(message._id, message);
                 }
+                const browsing = state.messages[id];
+                const window = browsing?.newerCursor && page.mode !== 'snapshot' ? {
+                  ...browsing,
+                  items: browsing.items.map((message) => {
+                    const update = items.get(message._id);
+                    return update && (update.revision ?? 0) > (message.revision ?? 0) ? update : message;
+                  }),
+                } : boundMessageWindow({
+                  ...browsing, items: [...items.values()].sort(compareMessages),
+                  newerCursor: null,
+                  nextCursor: next.nextHistoryCursor, hasMore: !!next.nextHistoryCursor,
+                });
                 return {
                   conversations: mergeConversations([...state.conversations.filter((item) => item._id !== id), conversation], state.activeConversationId),
-                  messages: { ...state.messages, [id]: {
-                    items: [...items.values()].sort(compareMessages), nextCursor: next.nextHistoryCursor,
-                    hasMore: !!next.nextHistoryCursor,
-                  } },
+                  messages: { ...state.messages, [id]: window },
                   outgoingMessages: confirmPending(state.outgoingMessages, page.messages),
                 };
               });
@@ -566,6 +578,11 @@ export const useChatStore = create<ChatState>()(
       },
 
       syncAfterConnect: async () => {
+        for (const controller of historyRequests.values()) controller.abort();
+        historyRequests.clear();
+        set((state) => ({ messages: Object.fromEntries(Object.entries(state.messages).map(
+          ([id, page]) => [id, { ...page, loading: undefined }],
+        )) }));
         ++historyGeneration;
         for (const request of syncRequests.values()) request.controller.abort();
         syncRequests.clear();
@@ -584,30 +601,32 @@ export const useChatStore = create<ChatState>()(
         });
       },
 
-      fetchMessages: async (conversationId) => {
+      fetchMessages: async (conversationId, direction = 'older') => {
         if (!navigator.onLine || !useAuthStore.getState().accessToken) return;
         const generation = historyGeneration;
         const { activeConversationId, messages } = get();
         const { user } = useAuthStore.getState();
         const convoId = conversationId ?? activeConversationId;
 
-        if (!convoId || !hasGroupAccess(convoId, get().conversations)) return;
+        if (!convoId || !hasGroupAccess(convoId, get().conversations) || historyRequests.has(convoId)) return;
 
         const current = messages[convoId];
 
-        // null cursor means no more pages
-        if (current?.nextCursor === null) return;
-
-        const nextCursor = current?.nextCursor;
-
-        set({ messageLoading: true });
+        const nextCursor = direction === 'latest' ? undefined : direction === 'newer' ? current?.newerCursor : current?.nextCursor;
+        if (nextCursor === null || (direction === 'newer' && !nextCursor)) return;
+        const controller = new AbortController();
+        historyRequests.set(convoId, controller);
+        set((state) => ({ messages: { ...state.messages, [convoId]: {
+          ...current, items: current?.items ?? [], hasMore: current?.hasMore ?? false,
+          loading: direction, error: undefined,
+        } } }));
 
         try {
           const { messages: fetched, cursor } =
-            await chatService.fetchMessages(convoId, nextCursor);
+            await chatService.fetchMessages(convoId, nextCursor, direction === 'newer' ? 'newer' : 'older', controller.signal);
 
           if (generation !== historyGeneration || useAuthStore.getState().user?._id !== user?._id ||
-              !hasGroupAccess(convoId, get().conversations)) return;
+              !hasGroupAccess(convoId, get().conversations) || controller.signal.aborted) return;
 
           const processed = fetched.map((m) => ({
             ...m,
@@ -616,39 +635,37 @@ export const useChatStore = create<ChatState>()(
 
           set((state) => {
             const latest = state.messages[convoId];
-            const prev = latest?.items ?? [];
-
-            // Deduplicate to prevent double-appending in React Strict Mode
-            const currentIds = new Set(prev.map(({ _id }) => _id));
-            const newMessages = processed.filter(({ _id }) => !currentIds.has(_id))
-              .map((message) => applyMessageUpdates(message, state.messageUpdates));
-
-            const merged =
-              prev.length > 0 ? [...newMessages, ...prev].sort(compareMessages) : newMessages;
-            const updatedCursor = latest?.nextCursor !== current?.nextCursor ? latest?.nextCursor : cursor;
-
+            const actualCursor = direction === 'newer' ? latest?.newerCursor : latest?.nextCursor;
+            if (direction !== 'latest' && actualCursor !== nextCursor) return state;
             return {
               outgoingMessages: confirmPending(state.outgoingMessages, processed),
               messages: {
                 ...state.messages,
-                [convoId]: {
-                  items: merged,
-                  hasMore: !!updatedCursor,
-                  nextCursor: updatedCursor,
-                },
+                [convoId]: mergeHistoryPage(latest, processed.map((message) => applyMessageUpdates(message, state.messageUpdates)), cursor, direction),
               },
             };
           });
           const checkpoint = user && await chatSyncCache.get(user._id, convoId).catch(() => undefined);
           const currentPage = get().messages[convoId];
-          if (checkpoint && currentPage) await chatSyncCache.put({
+          if (checkpoint && currentPage && !currentPage.newerCursor) await chatSyncCache.put({
             ...checkpoint, messages: currentPage.items, nextHistoryCursor: currentPage.nextCursor ?? null,
             savedAt: Date.now(), lastAccessedAt: Date.now(),
           }, () => generation === historyGeneration && useAuthStore.getState().user?._id === user?._id && hasGroupAccess(convoId, get().conversations), checkpoint.cursor).catch(() => {});
         } catch (error) {
+          if (controller.signal.aborted || generation !== historyGeneration || useAuthStore.getState().user?._id !== user?._id) return;
+          if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) {
+            get().removeGroupAccess({ conversationId: convoId, revision: groupRevision(get().conversations.find(({ _id }) => _id === convoId)) });
+            return;
+          }
+          set((state) => ({ messages: { ...state.messages, [convoId]: { ...state.messages[convoId], error: direction } } }));
           console.error("Error when calling fetchMessages in store", error);
         } finally {
-          if (generation === historyGeneration) set({ messageLoading: false });
+          if (historyRequests.get(convoId) === controller) {
+            historyRequests.delete(convoId);
+            if (generation === historyGeneration && get().messages[convoId]) set((state) => ({
+              messages: { ...state.messages, [convoId]: { ...state.messages[convoId], loading: undefined } },
+            }));
+          }
         }
       },
 

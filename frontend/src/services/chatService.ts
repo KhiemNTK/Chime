@@ -61,13 +61,13 @@ export const chatService = {
     return data;
   },
 
-  async fetchMessages(id: string, cursor?: string) {
+  async fetchMessages(id: string, cursor?: string, direction: 'older' | 'newer' = 'older', signal?: AbortSignal) {
     const userId = useAuthStore.getState().user?._id;
     const res = await api.get<{
       messages: Message[];
       nextCursor: string | null;
     }>(`/conversations/${id}/messages`, {
-      params: { limit: pageLimit, cursor },
+      params: { limit: pageLimit, cursor, direction }, signal, timeout: 12_000,
     });
     receiveMessages(res.data.messages, userId);
     return { messages: res.data.messages, cursor: res.data.nextCursor };
@@ -130,10 +130,10 @@ export const chatService = {
     return data.attachmentId;
   },
 
-  async getAttachmentUrl(conversationId: string, messageId: string, disposition: "preview" | "download") {
+  async getAttachmentUrl(conversationId: string, messageId: string, disposition: "preview" | "download", signal?: AbortSignal) {
     const { data } = await api.get<{ url: string }>(
       `/conversations/${conversationId}/messages/${messageId}/attachment`,
-      { params: { disposition }, timeout: 12_000 },
+      { params: { disposition }, timeout: 12_000, signal },
     );
     return data.url;
   },

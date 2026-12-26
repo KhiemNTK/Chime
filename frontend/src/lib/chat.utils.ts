@@ -2,6 +2,8 @@
 import type { ChatState } from "@/types/store";
 import type { Conversation, Message } from "@/types/chat";
 import type { User } from "@/types/user";
+import { boundMessageWindow, compareMessages } from '@/lib/messageWindow';
+export { compareMessages } from '@/lib/messageWindow';
 
 /**
  * Deduplicate direct conversations that share the same participant pair.
@@ -33,9 +35,6 @@ export const deduplicateDirectConversations = (
 
 export const compareConversations = (a: Conversation, b: Conversation) =>
   (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? "") || b._id.localeCompare(a._id);
-
-export const compareMessages = (a: Message, b: Message) =>
-  (a.sequence ?? 0) - (b.sequence ?? 0) || a._id.localeCompare(b._id);
 
 export const messagePreview = (message: Message) =>
   message.deletedAt ? "Message deleted" : message.content || message.attachment?.name || (message.sharedPostId ? "Shared a post" : "");
@@ -75,18 +74,20 @@ export const appendMessage = (
     return { ...messagesState, [convoId]: { ...current, items: updated } };
   }
 
+  // A window browsing older history must not append across an unloaded gap.
+  if (current?.newerCursor) return messagesState;
   const merged = [...items, message];
   const last = items.at(-1);
   if (last && compareMessages(last, message) > 0) merged.sort(compareMessages);
 
   return {
     ...messagesState,
-    [convoId]: {
+    [convoId]: boundMessageWindow({
       ...current,
       items: merged,
       hasMore: current?.hasMore ?? false,
       nextCursor: current?.nextCursor,
-    },
+    }),
   };
 };
 
