@@ -171,6 +171,82 @@ test(
     let live = await connect(right, receiver, seen);
     const foreignSocket = await connect(right, outsider, foreign);
 
+    await t.test('device receipts synchronize accounts across Socket.IO instances', async () => {
+      const group = await Conversation.create({
+        type: 'group',
+        group: { name: 'Receipt cluster', ownerId: sender._id },
+        participants: [{ userId: sender._id }, { userId: receiver._id }],
+      });
+      const message = await Message.create({
+        conversationId: group._id,
+        senderId: sender._id,
+        content: 'Device receipt',
+        sequence: 1,
+      });
+      await Conversation.updateOne(
+        { _id: group._id },
+        {
+          $set: {
+            messageSequence: 1,
+            lastMessage: { _id: message.id, content: message.content, senderId: sender._id },
+          },
+        },
+      );
+      const ownerSocket = await connect(left, sender, []);
+      const otherDevice = await createFixtureSession(receiver._id);
+      const receiverTab = await connect(left, receiver, [], String(otherDevice._id));
+      const changes: {
+        receipts: { messageId: string; readBy: string[]; deliveredTo: string[] }[];
+      }[] = [];
+      ownerSocket.on('message-receipts', (event) => changes.push(event));
+      const receiptsPath = `/api/conversations/${group.id}/receipts`;
+      const ack = (backend: FixtureBackend, body: object, sid?: string) =>
+        fetch(backend.address + receiptsPath, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${tokenFor(receiver, sid)}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        });
+      assert.equal((await ack(right, { deliveredIds: [message.id] })).status, 200);
+      await waitFor(
+        () =>
+          changes.some(({ receipts }) =>
+            receipts.some(
+              (item) =>
+                item.messageId === message.id &&
+                item.deliveredTo.includes(String(receiver._id)) &&
+                item.readBy.length === 0,
+            ),
+          ),
+        'cross-instance delivered receipt',
+      );
+      assert.equal(
+        (await ack(right, { readIds: [message.id] }, String(otherDevice._id))).status,
+        200,
+      );
+      await waitFor(
+        () =>
+          changes.some(({ receipts }) =>
+            receipts.some(
+              (item) => item.messageId === message.id && item.readBy.includes(String(receiver._id)),
+            ),
+          ),
+        'cross-instance read receipt',
+      );
+      const history = await fetch(`${left.address}/api/conversations/${group.id}/messages`, {
+        headers: { Authorization: `Bearer ${tokenFor(sender)}` },
+      });
+      const restored = await fixtureJson<{ messages: { receipts: { readBy: string[] } }[] }>(
+        history,
+      );
+      assert.deepEqual(restored.messages[0].receipts.readBy, [String(receiver._id)]);
+      ownerSocket.disconnect();
+      receiverTab.disconnect();
+      await Session.deleteOne({ _id: otherDevice._id });
+    });
+
     await t.test(
       'revoking one device closes its sockets on both nodes and invalidates its tokens',
       async () => {

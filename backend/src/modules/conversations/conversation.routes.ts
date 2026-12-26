@@ -5,7 +5,9 @@ import {
   searchGroupMessages,
   searchMessages,
 } from '#app/modules/messages/message-query.controller';
-import { authenticatedUser } from '#app/modules/auth/auth.middleware';
+import { authenticatedUser, authenticatedSessionId } from '#app/modules/auth/auth.middleware';
+import { acknowledgeMessages } from '#app/modules/messages/message-receipt.service';
+import { acknowledgeMessagesSchema } from '#app/modules/messages/dto/message-receipt.dto';
 import { Router } from 'express';
 import {
   callHistoryCursorParam,
@@ -43,6 +45,25 @@ import {
 import scheduledMessageRouter from '#app/modules/scheduled-messages/scheduled-message.routes';
 
 const router = Router();
+router.post(
+  '/:conversationId/receipts',
+  rateLimit({
+    windowMs: 60_000,
+    limit: 240,
+    keyGenerator: (req) => authenticatedSessionId(req),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+  }),
+  async (req, res) => {
+    const result = await acknowledgeMessages(
+      objectIdSchema.parse(req.params.conversationId),
+      authenticatedUser(req)._id,
+      authenticatedSessionId(req),
+      acknowledgeMessagesSchema.parse(req.body),
+    );
+    res.set('Cache-Control', 'no-store').json(result);
+  },
+);
 router.use('/:conversationId/scheduled-messages', scheduledMessageRouter);
 const limitGroupSearch = rateLimit({
   windowMs: 60 * 1000,
@@ -83,14 +104,12 @@ router.get('/', getConversations);
 router.get('/:conversationId', getConversation);
 router.get('/:conversationId/permissions', async (req, res) => {
   const user = authenticatedUser(req);
-  res
-    .set('Cache-Control', 'no-store')
-    .json({
-      permissions: await getConversationPermissions(
-        { id: user._id, role: user.role },
-        objectIdSchema.parse(req.params.conversationId),
-      ),
-    });
+  res.set('Cache-Control', 'no-store').json({
+    permissions: await getConversationPermissions(
+      { id: user._id, role: user.role },
+      objectIdSchema.parse(req.params.conversationId),
+    ),
+  });
 });
 router.get('/:conversationId/channels', async (req, res) => {
   const groupId = objectIdSchema.parse(req.params.conversationId);

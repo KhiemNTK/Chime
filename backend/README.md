@@ -21,6 +21,13 @@
 - `GET /api/users/me` includes `user.permissions.reviewReports`. `GET /api/conversations/:conversationId/permissions` returns `permissions` with send, schedule, group and channel capabilities for that account. Both responses use `Cache-Control: no-store`. The frontend refreshes conversation capabilities after group changes, reconnection and denied operations.
 - The permission matrix covers group ownership, private channel membership, message authorship, moderator review, owned device sessions and schedules, and friends-only feed access. Role and membership changes remain in MongoDB. Deploy the updated backend before the frontend.
 
+## Message acknowledgements
+
+- A saved message is shown as Sent. Delivered means at least one recipient device acknowledged that exact message. Read means a recipient acknowledged viewing the message. Group tooltips show distinct recipient account counts. Each browser login session identifies a device, so its tabs share acknowledgement records.
+- Clients acknowledge up to 100 exact IDs through `POST /api/conversations/:conversationId/receipts`, with `deliveredIds` and `readIds`. The server derives the account and session from authentication, validates membership and message ownership by conversation, and keeps timestamps monotonic. Reading implies delivery.
+- Per-device receipts and their cross-instance `message-receipts` event commit together in MongoDB. The UI batches acknowledgements, retries temporary failures, merges status monotonically and reloads durable summaries from message history after reconnect. Device identifiers stay on the server.
+- A read is submitted after the message is visible in a focused foreground tab. Receiving background messages acknowledges delivery. Existing `seenBy` remains available for the latest message and unread counters. Deploy every backend instance before the updated frontend.
+
 ## Device sessions
 
 - `GET /api/auth/sessions?before=<cursor>` lists up to 20 active browser sessions for the signed-in account. `DELETE /api/auth/sessions/:sessionId` revokes another session and is safe to retry. Use sign-out for the current session.

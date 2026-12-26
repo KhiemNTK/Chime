@@ -4,6 +4,7 @@ import Message from '#app/modules/messages/message.model';
 import { requireConversationMember } from '#app/modules/conversations/conversation.service';
 import { HttpError } from '#app/shared/http-error';
 import { withReplyPreviews } from '#app/modules/messages/message-presentation';
+import { withMessageReceipts } from '#app/modules/messages/message-receipt.service';
 
 type PopulatedMessage = Omit<MessageRecord, 'senderId'> & { senderId: PublicUser };
 
@@ -50,7 +51,7 @@ const getMessageAnchor = async (conversationId: EntityId, messageId: EntityId, f
 
 const formatMessages = async (messages: MessageRecord[]) => {
   await Message.populate(messages, messageSender);
-  return (await withReplyPreviews(messages)).map(formatMessage);
+  return withMessageReceipts((await withReplyPreviews(messages)).map(formatMessage));
 };
 
 export const getMessagesService = async (
@@ -80,7 +81,9 @@ export const getMessagesService = async (
     nextCursor = lastMessage._id;
   }
 
-  return { messages: await formatMessages(messages.reverse()), nextCursor };
+  const formatted = await formatMessages(messages.reverse());
+  await requireConversationMember(conversationId, userId);
+  return { messages: formatted, nextCursor };
 };
 
 export const searchPageSize = 20;

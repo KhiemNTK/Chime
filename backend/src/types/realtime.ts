@@ -3,6 +3,7 @@ import type { buildNewMessageEvent } from '#app/modules/messages/message-present
 import type { CallEndReason } from '#app/modules/voice/voice-call.model';
 import type { CallHistoryChanged } from '#app/modules/voice/dto/call-history.dto';
 import type { CallSignal } from '#app/modules/voice/dto/voice-signaling.dto';
+import type { MessageReceiptsChanged } from '#app/modules/messages/dto/message-receipt.dto';
 
 export type VoiceAction =
   | 'start'
@@ -18,6 +19,7 @@ type GroupChange = { conversationId: string; revision: number; groupId?: string 
 type MessageEvent = ReturnType<typeof buildNewMessageEvent>;
 
 export interface ServerEvents {
+  'message-receipts': (event: MessageReceiptsChanged) => void;
   'chat-ready': () => void;
   'online-users': (users: string[]) => void;
   'presence-changed': (presence: { userId: string; online: boolean }) => void;

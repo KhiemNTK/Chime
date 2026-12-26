@@ -355,6 +355,32 @@
         }
       }
     },
+    "/conversations/{conversationId}/receipts": {
+      "post": {
+        "summary": "Acknowledge receipt or reading on the authenticated device",
+        "tags": ["Messages"],
+        "parameters": [{ "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "deliveredIds": { "type": "array", "maxItems": 100, "items": { "type": "string" } },
+              "readIds": { "type": "array", "maxItems": 100, "items": { "type": "string" } }
+            },
+            "description": "Between 1 and 100 distinct message IDs in total. Read also acknowledges delivery."
+          } } }
+        },
+        "responses": {
+          "200": { "description": "conversationId and receipts with messageId, deliveredTo and readBy account IDs. May include readReceipt for unread counter synchronization." },
+          "400": { "description": "Invalid or empty batch" },
+          "403": { "description": "Invalid or revoked session" },
+          "404": { "description": "Conversation or message unavailable to this account" },
+          "429": { "description": "Acknowledgement rate limit exceeded" }
+        }
+      }
+    },
     "/conversations/{conversationId}/permissions": {
       "get": {
         "summary": "Get current conversation capabilities",

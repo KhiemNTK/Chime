@@ -24,6 +24,7 @@ import Conversation from '#app/modules/conversations/conversation.model';
 import Friend from '#app/modules/friends/friend.model';
 import FriendRequest from '#app/modules/friends/friend-request.model';
 import Message from '#app/modules/messages/message.model';
+import MessageReceipt from '#app/modules/messages/message-receipt.model';
 import Session from '#app/modules/auth/session.model';
 import AttachmentUpload from '#app/modules/attachments/attachment-upload.model';
 import MessageOutbox from '#app/modules/messages/message-outbox.model';
@@ -123,6 +124,7 @@ async function start() {
       Friend,
       FriendRequest,
       Message,
+      MessageReceipt,
       MessageOutbox,
       ScheduledMessage,
       MessageReport,
