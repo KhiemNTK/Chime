@@ -46,4 +46,18 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --prefix frontend
+      - run: npm run type-check --prefix frontend
+      - run: npm run lint --prefix frontend
       - run: npm run build --prefix frontend
+      - name: Install timeline test browser
+        run: npm exec -- playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Verify timeline behavior and collect performance samples
+        run: npm run test:timeline
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timeline-browser-results
+          path: frontend/test-results/
+          retention-days: 7
