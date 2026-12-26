@@ -96,7 +96,7 @@ export function NavUser({
                   <Monitor className="text-muted-foreground" />
                   Device sessions
                 </DropdownMenuItem>
-                {user.role === "moderator" && <DropdownMenuItem asChild>
+                {user.permissions?.reviewReports && <DropdownMenuItem asChild>
                   <Link to="/moderation"><ShieldCheck /> Moderation</Link>
                 </DropdownMenuItem>}
               </DropdownMenuGroup>

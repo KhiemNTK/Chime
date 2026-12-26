@@ -1,3 +1,4 @@
+import { ConversationPermissionsContext, useLoadConversationPermissions } from "@/hooks/useConversationPermissions";
 import { useChatStore } from "@/stores/useChatStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
@@ -20,6 +21,7 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
   conversation: Conversation;
   initialContext?: MessageContext;
 }) => {
+  const permissions = useLoadConversationPermissions(conversation._id, conversation.channel?.groupId);
   const messagePage = useChatStore((state) => state.messages[conversation._id]);
   const loading = useChatStore((state) => state.messageLoading);
   const markAsSeen = useChatStore((state) => state.markAsSeen);
@@ -108,6 +110,7 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
   }
 
   return (
+    <ConversationPermissionsContext.Provider value={permissions}>
     <SidebarInset className="flex flex-col h-full flex-1 overflow-hidden rounded-sm shadow-md">
       {/* Header */}
       <ChatWindowHeader
@@ -144,6 +147,7 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
         />
       </div>
     </SidebarInset>
+    </ConversationPermissionsContext.Provider>
   );
 };
 

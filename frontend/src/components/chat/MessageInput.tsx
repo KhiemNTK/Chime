@@ -1,3 +1,4 @@
+import { useConversationPermissions } from "@/hooks/useConversationPermissions";
 import type { Conversation, Message } from "@/types/chat";
 import { AtSign, Paperclip, Send, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -32,6 +33,8 @@ const MessageInput = ({
   replyingTo?: Message;
   onClearReply: () => void;
 }) => {
+  const permissions = useConversationPermissions();
+  const onlineSession = useAuthStore((state) => !!state.accessToken);
   const queueMessage = useChatStore((state) => state.queueMessage);
   const currentUserId = useAuthStore((state) => state.user?._id);
   const mentionable = selectedConvo.participants.filter(({ _id, username }) =>
@@ -53,6 +56,7 @@ const MessageInput = ({
       className="space-y-2 bg-background p-3"
       onSubmit={(event) => {
         event.preventDefault();
+        if (onlineSession && !permissions.sendMessage) return;
         if ((!value.trim() && !file) || replyingTo?.deletedAt) return;
         if (!queueMessage(selectedConvo, value, file, replyId)) return;
         setValue("");
@@ -194,7 +198,7 @@ const MessageInput = ({
           type="submit"
           aria-label="Send message"
           className="bg-gradient-chat"
-          disabled={(!value.trim() && !file) || !!replyingTo?.deletedAt}
+          disabled={(onlineSession && !permissions.sendMessage) || (!value.trim() && !file) || !!replyingTo?.deletedAt}
         >
           <Send className="size-4" />
         </Button>
@@ -202,7 +206,7 @@ const MessageInput = ({
           conversationId={selectedConvo._id}
           draft={value}
           replyToId={replyId}
-          disabledReason={file ? "Remove the attachment to schedule this draft." : replyingTo?.deletedAt ? "The original message was deleted." : undefined}
+          disabledReason={!permissions.scheduleMessage ? "Scheduling is unavailable in this conversation." : file ? "Remove the attachment to schedule this draft." : replyingTo?.deletedAt ? "The original message was deleted." : undefined}
           onScheduled={() => {
             setValue("");
             setFileError("");

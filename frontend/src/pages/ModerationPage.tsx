@@ -302,10 +302,10 @@ function Queue({
 }
 
 export default function ModerationPage() {
-  const role = useAuthStore((state) => state.user?.role);
+  const canReview = useAuthStore((state) => state.user?.permissions?.reviewReports);
   const [status, setStatus] = useState<ReportStatus>("open");
   const [refreshKey, setRefreshKey] = useState(0);
-  if (role !== "moderator") return <Navigate to="/" replace />;
+  if (!canReview) return <Navigate to="/" replace />;
 
   return (
     <main className="mx-auto min-h-svh max-w-3xl space-y-5 px-4 py-6">

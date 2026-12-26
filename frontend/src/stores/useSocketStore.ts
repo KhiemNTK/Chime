@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { io, type Socket } from "socket.io-client";
 import { useAuthStore } from "./useAuthStore";
+import { authService } from "@/services/authService";
 import type { SocketState } from "@/types/store";
 import { syncMessageOutbox, useChatStore } from "./useChatStore";
 import { bindVoiceCalls } from "./useVoiceCallStore";
@@ -35,6 +36,13 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     set({ socket });
 
     socket.on("chat-ready", () => {
+      const current = useAuthStore.getState();
+      const token = current.accessToken;
+      if (token) void authService.fetchMe(token).then((user) => {
+        if (get().socket === socket && useAuthStore.getState().accessToken === token) {
+          useAuthStore.setState({ user });
+        }
+      }).catch(() => {});
       void useChatStore.getState().syncAfterConnect(reconnectAnchor);
       void syncMessageOutbox(true);
     });

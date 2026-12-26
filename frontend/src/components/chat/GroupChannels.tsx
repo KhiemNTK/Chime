@@ -1,3 +1,4 @@
+import { useConversationPermissions } from "@/hooks/useConversationPermissions";
 import { Hash, LockKeyhole, Pencil, Plus, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -18,6 +19,7 @@ function withLiveCount(channel: ChannelSummary, live?: Pick<ChannelSummary, "mes
 }
 
 export default function GroupChannels({ conversation }: { conversation: Conversation }) {
+  const permissions = useConversationPermissions();
   const groupId = conversation.channel?.groupId ?? conversation._id;
   const userId = useAuthStore((state) => state.user?._id);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -139,18 +141,18 @@ export default function GroupChannels({ conversation }: { conversation: Conversa
         })}
         {error && <Button variant="ghost" size="sm" onClick={load}>Retry channels</Button>}
       </nav>
-      {accessToken && directory?.canManage && (
+      {accessToken && directory?.canManage && (permissions.createChannel || permissions.renameChannel) && (
         <div className="flex shrink-0 items-center">
-          {selected && (
+          {selected && permissions.renameChannel && (
             <Button variant="ghost" size="icon" aria-label="Rename channel" title="Rename channel"
               onClick={() => setEdit({ mode: "rename", channel: selected })}><Pencil /></Button>
           )}
-          {selected?.visibility === "private" && (
+          {selected?.visibility === "private" && permissions.manageChannelMembers && (
             <Button variant="ghost" size="icon" aria-label="Manage channel members" title="Manage channel members"
               onClick={() => setEdit({ mode: "members", channel: selected })}><Users /></Button>
           )}
-          <Button variant="ghost" size="icon" aria-label="Create channel" title="Create channel"
-            onClick={() => setEdit({ mode: "create" })}><Plus /></Button>
+          {permissions.createChannel && <Button variant="ghost" size="icon" aria-label="Create channel" title="Create channel"
+            onClick={() => setEdit({ mode: "create" })}><Plus /></Button>}
         </div>
       )}
       {edit && (

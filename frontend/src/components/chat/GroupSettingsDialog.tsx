@@ -1,3 +1,4 @@
+import { useConversationPermissions } from "@/hooks/useConversationPermissions";
 import { isAxiosError } from "axios";
 import { Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -40,7 +41,8 @@ function GroupSettings({
 }) {
   const userId = useAuthStore((state) => state.user?._id);
   const ownerId = conversation.group?.ownerId ?? conversation.group?.createdBy;
-  const isOwner = !!userId && ownerId === userId;
+  const permissions = useConversationPermissions();
+  const isOwner = permissions.renameGroup;
   const [friends, setFriends] = useState<Friend[]>();
   const [friendsError, setFriendsError] = useState(false);
   const [friendsAttempt, setFriendsAttempt] = useState(0);
@@ -76,7 +78,7 @@ function GroupSettings({
   const nextOwner = members.find(
     (member) => member._id === nextOwnerId && member._id !== userId,
   );
-  const canLeave = !isOwner || members.length === 1;
+  const canLeave = permissions.leaveGroup;
 
   const applyChange = async (change: GroupAction, success: string) => {
     if (busy) return;

@@ -4,6 +4,7 @@ export interface User {
   displayName: string;
   email: string;
   role?: "member" | "moderator";
+  permissions?: { reviewReports: boolean };
   avatarUrl?: string;
   bio?: string;
   phoneNumber?: string;
