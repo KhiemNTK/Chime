@@ -2,6 +2,7 @@
   "devDependencies": {
     "@commitlint/cli": "^20.4.1",
     "@commitlint/config-conventional": "^20.4.1",
+    "concurrently": "10.1.0",
     "eslint": "^9.39.1",
     "husky": "^8.0.0",
     "lint-staged": "^15.5.2",
@@ -9,6 +10,9 @@
   },
   "scripts": {
     "prepare": "husky install",
+    "dev": "concurrently --kill-others --kill-timeout 15000 --names backend,frontend --prefix-colors cyan,magenta \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
     "type-check": "npm run --prefix frontend type-check"
   },
   "lint-staged": {
