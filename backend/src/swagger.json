@@ -741,6 +741,65 @@
         }
       }
     },
+    "/conversations/{conversationId}/scheduled-messages": {
+      "parameters": [
+        { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "get": {
+        "summary": "List this account's scheduled messages in a conversation",
+        "tags": ["Messages"],
+        "parameters": [
+          { "name": "view", "in": "query", "schema": { "type": "string", "enum": ["pending", "history"], "default": "pending" } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Up to 20 schedules in items, with nextCursor or null" },
+          "400": { "description": "Invalid view, cursor or conversation ID" },
+          "403": { "description": "Conversation membership required" }
+        }
+      },
+      "post": {
+        "summary": "Schedule a text message in an existing conversation",
+        "tags": ["Messages"],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["content", "sendAt", "clientRequestId"],
+            "properties": {
+              "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+              "sendAt": { "type": "string", "format": "date-time", "description": "Future date-time with UTC offset, up to 30 days ahead" },
+              "clientRequestId": { "type": "string", "format": "uuid" },
+              "replyToId": { "type": "string" }
+            }
+          } } }
+        },
+        "responses": {
+          "200": { "description": "Existing schedule for an identical retry" },
+          "201": { "description": "Schedule created" },
+          "400": { "description": "Invalid schedule or send time" },
+          "403": { "description": "Active friendship required for a direct message" },
+          "404": { "description": "Conversation or reply target unavailable" },
+          "409": { "description": "The request conflicts with an existing schedule or conversation" }
+        }
+      }
+    },
+    "/conversations/{conversationId}/scheduled-messages/{scheduleId}": {
+      "delete": {
+        "summary": "Cancel a pending scheduled message",
+        "tags": ["Messages"],
+        "parameters": [
+          { "name": "conversationId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "scheduleId", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "204": { "description": "Schedule cancelled or already cancelled" },
+          "404": { "description": "Schedule unavailable to the caller" },
+          "409": { "description": "Schedule was already sent or failed" }
+        }
+      }
+    },
     "/conversations/{conversationId}/messages/search": {
       "get": {
         "summary": "Search a conversation by word or phrase",

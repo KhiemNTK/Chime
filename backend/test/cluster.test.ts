@@ -23,7 +23,9 @@ import mongoose from 'mongoose';
 import { io } from 'socket.io-client';
 import Conversation from '#app/modules/conversations/conversation.model';
 import Friend from '#app/modules/friends/friend.model';
+import Message from '#app/modules/messages/message.model';
 import MessageOutbox from '#app/modules/messages/message-outbox.model';
+import ScheduledMessage from '#app/modules/scheduled-messages/scheduled-message.model';
 import User from '#app/modules/users/user.model';
 import Session from '#app/modules/auth/session.model';
 import VoiceCall from '#app/modules/voice/voice-call.model';
@@ -609,6 +611,88 @@ test(
     assert.equal(reply?.replyTo?.revision, 2);
     t.diagnostic(
       '11 live before/after process stop, 5 recovered from history, 1 live after reconnect',
+    );
+  },
+);
+
+test(
+  'a scheduled message survives backend downtime and is sent once on restart',
+  {
+    skip: !port,
+    timeout: 30_000,
+  },
+  async (t) => {
+    assert.match(requireValue(port), /^\d+$/);
+    const database = `chime_schedule_restart_${randomUUID().replaceAll('-', '')}`;
+    const databaseUrl = `mongodb://127.0.0.1:${port}/${database}?serverSelectionTimeoutMS=5000`;
+    const secret = randomUUID();
+    const cwd = await mkdtemp(join(tmpdir(), 'chime-schedule-restart-'));
+    const children: (() => Promise<void>)[] = [];
+    t.after(async () => {
+      await Promise.all(children.map((stop) => stop()));
+      try {
+        if (mongoose.connection.db?.databaseName === database)
+          await mongoose.connection.dropDatabase();
+      } finally {
+        await mongoose.disconnect();
+        await rmdir(cwd);
+      }
+    });
+    await mongoose.connect(databaseUrl);
+    const [sender, recipient] = await User.create(
+      ['sender', 'recipient'].map((username) => ({
+        username,
+        email: username + '@example.test',
+        displayName: username,
+        hashedPassword: 'fixture',
+      })),
+    );
+    const sessionFor = await createFixtureSessionIds([sender._id, recipient._id]);
+    const bearer = (user: FixtureUser) =>
+      `Bearer ${jwt.sign({ userId: user._id, sid: sessionFor(user._id) }, secret)}`;
+    const group = await Conversation.create({
+      type: 'group',
+      group: { name: 'Restart fixture', ownerId: sender._id },
+      participants: [sender, recipient].map(({ _id }) => ({ userId: _id })),
+    });
+    const before = await startBackend(cwd, databaseUrl, secret, children);
+    const sendAt = new Date(Date.now() + 3500);
+    const response = await fetch(
+      `${before.address}/api/conversations/${group.id}/scheduled-messages`,
+      {
+        method: 'POST',
+        headers: { Authorization: bearer(sender), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: 'Schedule survives backend downtime',
+          sendAt: sendAt.toISOString(),
+          clientRequestId: randomUUID(),
+        }),
+      },
+    );
+    assert.equal(response.status, 201);
+    const { item } = await fixtureJson<{ item: { id: string } }>(response);
+    await before.stop();
+    assert.equal((await ScheduledMessage.findById(item.id).orFail()).status, 'pending');
+    await delay(Math.max(0, sendAt.getTime() + 100 - Date.now()));
+    assert.equal(await Message.countDocuments({ conversationId: group._id }), 0);
+
+    const [after] = await Promise.all([
+      startBackend(cwd, databaseUrl, secret, children),
+      startBackend(cwd, databaseUrl, secret, children),
+    ]);
+    await waitFor(
+      async () => (await ScheduledMessage.findById(item.id).lean())?.status === 'sent',
+      'scheduled delivery after restart',
+    );
+    assert.equal(await Message.countDocuments({ conversationId: group._id }), 1);
+    const history = await fetch(`${after.address}/api/conversations/${group.id}/messages`, {
+      headers: { Authorization: bearer(recipient) },
+    });
+    assert.equal(history.status, 200);
+    const { messages } = await fixtureJson<{ messages: FixtureMessage[] }>(history);
+    assert.deepEqual(
+      messages.map(({ content }) => content),
+      ['Schedule survives backend downtime'],
     );
   },
 );

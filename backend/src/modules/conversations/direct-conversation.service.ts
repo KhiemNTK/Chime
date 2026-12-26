@@ -10,15 +10,25 @@ export const requireDirectFriendship = async (
   senderId: EntityId,
   recipientId: EntityId,
   session?: ClientSession,
+  lockForDelivery = false,
 ) => {
   const sender = senderId.toString();
   const recipient = recipientId.toString();
   if (sender === recipient) throw new HttpError(400, 'Cannot message yourself');
 
   const [userA, userB] = getSortedIds(sender, recipient);
-  const friendship = await Friend.exists({ userA, userB, status: 'accepted' }).session(
-    session ?? null,
-  );
+  const filter = { userA, userB, status: 'accepted' } as const;
+  // A scheduled send and a concurrent block must write the same friendship document.
+  const friendship =
+    lockForDelivery && session
+      ? await Friend.findOneAndUpdate(
+          filter,
+          { $inc: { messageDeliveryVersion: 1 } },
+          { session, timestamps: false },
+        )
+          .select('_id')
+          .lean()
+      : await Friend.exists(filter).session(session ?? null);
   if (!friendship) throw new HttpError(403, 'An active friendship is required');
 };
 

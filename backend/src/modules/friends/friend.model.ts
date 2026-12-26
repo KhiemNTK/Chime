@@ -20,6 +20,7 @@ const friendSchema = new Schema(
     requester: requiredUserRef,
     acceptedRequestId: { type: ObjectId, index: { sparse: true }, select: false },
     blockedBy: userRef,
+    messageDeliveryVersion: { type: Number, select: false },
     status: {
       type: String,
       enum: ['pending', 'accepted', 'blocked'],

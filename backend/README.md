@@ -69,6 +69,13 @@ Set `AWS_REGION` and `S3_ATTACHMENTS_BUCKET` on the backend. The AWS SDK uses it
 - Use `GET|POST /api/conversations/:groupId/channels` to list or create channels, and `PATCH /api/conversations/:groupId/channels/:channelId` for `rename` or `set-members`. Once selected, a channel uses the ordinary conversation and message endpoints with its own conversation ID. Production needs the MongoDB replica set or sharded cluster already required by Chime.
 - Finish updating every backend instance before enabling channel traffic. Once channels exist, keep the channel-aware membership writer in service so future group membership changes also update channels.
 
+## Scheduled messages
+
+- Use the calendar button in a conversation to schedule a text message or text reply. Chime stores the selected instant in UTC. A schedule can be set up to 30 days ahead and sends once a backend worker is available. Attachment drafts can use the regular send flow.
+- Use `POST /api/conversations/:conversationId/scheduled-messages` with `content`, `sendAt`, `clientRequestId` and optional `replyToId`. Reuse the same request ID for a retry of the same text, reply and time. `GET` supports `view=pending|history` and a `cursor`. `DELETE /api/conversations/:conversationId/scheduled-messages/:scheduleId` cancels a pending schedule. The sender owns its schedule.
+- All backend instances can process due schedules. MongoDB commits the schedule, message, conversation counters and outbox entry in one transaction. Delivery rechecks access and the reply target. Temporary failures back off and become visible in history if all attempts fail. The worker polls every second while idle and resumes pending schedules after downtime.
+- Completed schedules remain in history for about 30 days. Sent and cancelled jobs discard their text. Failed jobs retain it during the history window so the sender can recover it.
+
 ## Voice calls
 
 - Open a direct conversation between accepted friends and select the phone button. Live calls require an open, connected Chime tab on both sides. The browser requires microphone permission and a secure context such as HTTPS or localhost. [Microphone access](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia)

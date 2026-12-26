@@ -39,8 +39,10 @@ import {
   notifyChannelDirectory,
   publishChannelChanges,
 } from '#app/modules/channels/channel.events';
+import scheduledMessageRouter from '#app/modules/scheduled-messages/scheduled-message.routes';
 
 const router = Router();
+router.use('/:conversationId/scheduled-messages', scheduledMessageRouter);
 const limitGroupSearch = rateLimit({
   windowMs: 60 * 1000,
   limit: 30,

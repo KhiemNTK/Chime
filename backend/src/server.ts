@@ -27,6 +27,9 @@ import Message from '#app/modules/messages/message.model';
 import Session from '#app/modules/auth/session.model';
 import AttachmentUpload from '#app/modules/attachments/attachment-upload.model';
 import MessageOutbox from '#app/modules/messages/message-outbox.model';
+import ScheduledMessage from '#app/modules/scheduled-messages/scheduled-message.model';
+import { notifyScheduledMessagesChanged } from '#app/modules/scheduled-messages/scheduled-message.events';
+import { startScheduledMessageWorker } from '#app/modules/scheduled-messages/scheduled-message.worker';
 import MessageReport from '#app/modules/moderation/message-report.model';
 import Post from '#app/modules/feed/post.model';
 import PostComment from '#app/modules/feed/post-comment.model';
@@ -47,6 +50,7 @@ if (!Number.isSafeInteger(proxyHops) || proxyHops < 0) {
 }
 if (proxyHops > 0) app.set('trust proxy', proxyHops);
 let stopDispatcher: ReturnType<typeof startMessageDispatcher> | undefined;
+let stopScheduledMessages: ReturnType<typeof startScheduledMessageWorker> | undefined;
 let stopSocketMaintenance: ReturnType<typeof startSocketMaintenance> | undefined;
 let stopPush: ReturnType<typeof startPushDispatcher> | undefined;
 let stopVoiceSweep: ReturnType<typeof startVoiceCallSweep> | undefined;
@@ -57,6 +61,7 @@ const lifecycle = configureLifecycle({
   closeDatabase: async () => {
     await Promise.all([
       stopDispatcher?.(),
+      stopScheduledMessages?.(),
       stopPush?.(),
       stopVoiceSweep?.(),
       stopSocketMaintenance?.(),
@@ -119,6 +124,7 @@ async function start() {
       FriendRequest,
       Message,
       MessageOutbox,
+      ScheduledMessage,
       MessageReport,
       Post,
       PostComment,
@@ -133,6 +139,7 @@ async function start() {
   if (lifecycle.stopping) return;
   const webPush = pushConfig();
   stopDispatcher = startMessageDispatcher(socketEvents, { enablePush: !!webPush });
+  stopScheduledMessages = startScheduledMessageWorker(notifyScheduledMessagesChanged);
   if (webPush) stopPush = startPushDispatcher(io, webPush);
   stopSocketMaintenance = startSocketMaintenance();
   stopVoiceSweep = startVoiceCallSweep(io);

@@ -12,7 +12,6 @@ import { isDuplicateKey } from '#app/libs/mongoErrors';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import type { z } from 'zod';
-import Conversation from '#app/modules/conversations/conversation.model';
 import Message from '#app/modules/messages/message.model';
 import { HttpError } from '#app/shared/http-error';
 import {
@@ -30,24 +29,10 @@ import {
 } from '#app/modules/messages/message-presentation';
 import { mutateMessage } from '#app/modules/messages/message-mutation.service';
 import { requireVisiblePost } from '#app/modules/feed/feed.service';
-
-const findConversationForSender = async (
-  conversationId: EntityId,
-  type: 'direct' | 'group',
-  senderId: EntityId,
-  session: ClientSession,
-) => {
-  const conversation = await Conversation.findOne({
-    _id: conversationId,
-    type,
-    'participants.userId': senderId,
-  })
-    .select('+directPairKey')
-    .session(session);
-  if (!conversation)
-    throw new HttpError(404, 'Conversation not found or you are not a participant');
-  return conversation;
-};
+import {
+  requireMessageConversation,
+  requireMessageReply,
+} from '#app/modules/messages/message-send-access';
 
 const sendMessage = async (
   res: Response,
@@ -96,16 +81,7 @@ const sendMessage = async (
               return { message: existing, created: false };
             }
           }
-          if (
-            replyToId &&
-            !(await Message.exists({
-              _id: replyToId,
-              conversationId: conversation._id,
-              deletedAt: null,
-            }).session(session))
-          ) {
-            throw new HttpError(404, 'The original message is unavailable');
-          }
+          await requireMessageReply(conversation._id, replyToId, session);
           if (sharedPostId) await requireVisiblePost(sharedPostId, senderId, session);
           const attachment = attachmentId ? await consumeAttachment(upload, session) : undefined;
           return processMessageCreation(
@@ -155,33 +131,10 @@ export const sendDirectMessage = async (req: Request, res: Response) => {
       return getOrCreateDirectConversation(senderId, recipientId, session);
     }
 
-    const conversation = await findConversationForSender(
-      conversationId,
-      'direct',
-      senderId,
-      session,
-    );
-    const otherParticipant = conversation.participants.find(
-      ({ userId }) => !userId.equals(senderId),
-    );
-    if (conversation.participants.length !== 2 || !otherParticipant) {
-      throw new HttpError(409, 'Invalid direct conversation');
-    }
-    const actualRecipientId = otherParticipant.userId.toString();
-    if (recipientId && recipientId !== actualRecipientId) {
-      throw new HttpError(400, 'Recipient does not match the conversation');
-    }
-    await requireDirectFriendship(senderId, actualRecipientId, session);
-    if (!conversation.directPairKey) {
-      const canonical = await getOrCreateDirectConversation(senderId, actualRecipientId, session);
-      if (!canonical._id.equals(conversation._id)) {
-        throw new HttpError(
-          409,
-          'This direct conversation has been replaced. Reload conversations.',
-        );
-      }
-    }
-    return conversation;
+    return requireMessageConversation(conversationId, senderId, session, {
+      type: 'direct',
+      recipientId,
+    });
   });
 };
 
@@ -190,6 +143,6 @@ export const sendGroupMessage = async (req: Request, res: Response) => {
   const senderId = authenticatedUser(req)._id;
 
   return sendMessage(res, senderId, { ...message, conversationId }, (session) =>
-    findConversationForSender(conversationId, 'group', senderId, session),
+    requireMessageConversation(conversationId, senderId, session, { type: 'group' }),
   );
 };

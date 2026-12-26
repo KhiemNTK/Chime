@@ -35,6 +35,7 @@ export interface ServerEvents {
     unreadCounts: Record<string, number>;
   }) => void;
   'new-message': (message: MessageEvent) => void;
+  'scheduled-messages-changed': (event: { conversationId: string }) => void;
   'message-updated': (message: MessageEvent) => void;
   'voice:incoming': (event: CallKey & { callerName: string; ringMs: number }) => void;
   'voice:accepted': (event: CallKey) => void;
