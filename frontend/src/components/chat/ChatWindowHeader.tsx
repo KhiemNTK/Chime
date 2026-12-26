@@ -27,6 +27,7 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
     const isOnline = useSocketStore((state) => !!otherUser && state.onlineUsers.has(otherUser._id));
     const startCall = useVoiceCallStore((state) => state.start);
     const inCall = useVoiceCallStore((state) => !!state.call);
+    const syncStatus = useChatStore((state) => state.syncStatus);
 
     if (!chat) {
         return (
@@ -89,6 +90,8 @@ const ChatWindowHeader = ({ chat: selectedChat, onShowContext }: {
                         <Phone aria-hidden="true" />
                     </Button>
                 )}
+                {syncStatus === "syncing" && <span role="status" className="text-xs text-muted-foreground">Syncing…</span>}
+                {syncStatus === "error" && <Button variant="ghost" size="sm" onClick={() => void useChatStore.getState().syncAfterConnect()}>Retry sync</Button>}
                 {otherUser && <CallHistoryDialog key={chat._id} conversationId={chat._id} peerName={otherUser.displayName} />}
                 {onShowContext && <MessageSearchDialog key={chat._id} conversation={chat} onSelect={onShowContext} />}
                 <ConversationNotifications key={`notifications-${chat._id}`} conversationId={chat._id} />

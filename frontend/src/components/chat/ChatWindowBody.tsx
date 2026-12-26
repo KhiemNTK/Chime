@@ -1,4 +1,5 @@
 import { useChatStore } from "@/stores/useChatStore";
+import { useAuthStore } from "@/stores/useAuthStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import MessageItem from "./MessageItem";
 import { useLayoutEffect, useRef } from "react";
@@ -10,6 +11,7 @@ const ChatWindowBody = ({ onReply, onOpenContext }: {
   onReply: (message: Message) => void;
   onOpenContext: (messageId: string) => void;
 }) => {
+  const offline = useAuthStore((state) => state.offlineSession);
   const {
     activeConversationId,
     conversations,
@@ -87,7 +89,7 @@ const ChatWindowBody = ({ onReply, onOpenContext }: {
   if (!messages.length && !pendingMessages.length) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground ">
-        No messages yet.
+        {offline ? "No cached messages on this device." : "No messages yet."}
       </div>
     );
   }

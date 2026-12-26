@@ -109,6 +109,7 @@ export const useLoadConversationPermissions = (
       .on("channels-changed", directoryChanged)
       .on("friends-changed", reload);
     window.addEventListener("chime-permissions-rejected", rejected);
+    window.addEventListener("chime-sync-state-changed", rejected);
     return () => {
       request?.abort();
       clearTimeout(retry);
@@ -119,6 +120,7 @@ export const useLoadConversationPermissions = (
         .off("channels-changed", directoryChanged)
         .off("friends-changed", reload);
       window.removeEventListener("chime-permissions-rejected", rejected);
+      window.removeEventListener("chime-sync-state-changed", rejected);
     };
   }, [conversationId, groupId, socket, token, userId]);
   return result?.userId === userId &&

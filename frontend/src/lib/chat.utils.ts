@@ -57,16 +57,6 @@ export const applyMessageUpdates = (message: Message, updates: Record<string, Me
   };
 };
 
-export const getMessageSyncAnchor = (page?: ChatState["messages"][string]) => {
-  if (!page || page.nextCursor === undefined) return undefined;
-  let previous: Message | undefined;
-  for (const message of page.items) {
-    if (previous && message.sequence && message.sequence > (previous.sequence ?? 0) + 1) break;
-    previous = message;
-  }
-  return previous?._id;
-};
-
 /** Append a new message to the conversation's message list in state. */
 export const appendMessage = (
   messagesState: ChatState["messages"],

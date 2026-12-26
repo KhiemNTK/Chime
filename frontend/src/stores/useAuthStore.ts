@@ -7,6 +7,7 @@ import { useThemeStore } from "./useThemeStore";
 import { useChatStore } from "./useChatStore";
 import { isTemporaryHttpError } from "@/lib/httpErrors";
 import { messageOutbox } from "@/lib/messageOutbox";
+import { chatSyncCache } from "@/lib/chatSyncCache";
 
 let sessionGeneration = 0;
 let refreshRequest: Promise<void> | undefined;
@@ -76,6 +77,7 @@ export const useAuthStore = create<AuthState>()(
           await Promise.all([
             authService.signOut(),
             userId && messageOutbox.clear(userId).catch(() => toast.error("Could not clear queued messages from this device.")),
+            userId && chatSyncCache.clear(userId).catch(() => toast.error("Could not clear offline history from this device.")),
           ]);
           toast.success("Signed out successfully!");
         } catch (error) {

@@ -4,6 +4,7 @@ import api from "@/lib/axios";
 import axios from "axios";
 import type {
   Conversation,
+  ConversationSyncPage,
   ConversationResponse,
   GroupAction,
   GroupChange,
@@ -19,6 +20,12 @@ import type {
 const pageLimit = 50;
 
 export const chatService = {
+  async syncConversation(id: string, cursor?: string, signal?: AbortSignal) {
+    const { data } = await api.get<ConversationSyncPage>(`/conversations/${id}/sync`, {
+      params: { cursor }, signal, timeout: 12_000,
+    });
+    return data;
+  },
   async createConversation(
     type: Conversation["type"],
     memberIds: string[],

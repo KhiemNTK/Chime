@@ -8,18 +8,9 @@ import { authService } from "@/services/authService";
 import type { SocketState } from "@/types/store";
 import { canReceiveConversation, syncMessageOutbox, useChatStore } from "./useChatStore";
 import { bindVoiceCalls } from "./useVoiceCallStore";
-import { getMessageSyncAnchor } from "@/lib/chat.utils";
 import type { Conversation, GroupChange, Message, ReadReceipt } from "@/types/chat";
 
 const baseURL = import.meta.env.VITE_SOCKET_URL;
-
-const getReconnectAnchor = () => {
-  const { activeConversationId, messages } = useChatStore.getState();
-  return {
-    conversationId: activeConversationId,
-    lastMessageId: activeConversationId ? getMessageSyncAnchor(messages[activeConversationId]) : undefined,
-  };
-};
 
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
@@ -29,7 +20,6 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     if (existingSocket) return; // prevent multiple sockets
 
-    let reconnectAnchor = getReconnectAnchor();
     const socket: Socket = io(baseURL, {
       auth: (callback) => callback({ token: useAuthStore.getState().accessToken }),
       transports: ["websocket"],
@@ -37,7 +27,21 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     set({ socket });
-
+    let syncTimer: ReturnType<typeof setTimeout> | undefined;
+    const pendingSync = new Set<string>();
+    const scheduleSync = (id: string) => {
+      if (get().socket !== socket) return;
+      const state = useChatStore.getState();
+      if (!state.messages[id] && state.activeConversationId !== id) return;
+      pendingSync.add(id);
+      if (syncTimer) return;
+      syncTimer = setTimeout(() => {
+        syncTimer = undefined;
+        const ids = [...pendingSync];
+        pendingSync.clear();
+        for (const id of ids) void useChatStore.getState().syncConversation(id);
+      }, 750);
+    };
     socket.on("chat-ready", () => {
       void flushMessageReceipts();
       const current = useAuthStore.getState();
@@ -47,8 +51,9 @@ export const useSocketStore = create<SocketState>((set, get) => ({
           useAuthStore.setState({ user });
         }
       }).catch(() => {});
-      void useChatStore.getState().syncAfterConnect(reconnectAnchor);
-      void syncMessageOutbox(true);
+      void useChatStore.getState().syncAfterConnect().then(() => {
+        if (get().socket === socket) void syncMessageOutbox(true);
+      });
     });
 
     const refreshSocketSession = () => {
@@ -56,7 +61,9 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       void useAuthStore.getState().refresh().catch(() => {});
     };
     socket.on("disconnect", (reason) => {
-      reconnectAnchor = getReconnectAnchor();
+      clearTimeout(syncTimer);
+      syncTimer = undefined;
+      pendingSync.clear();
       set({ onlineUsers: new Set() });
       if (reason === "io server disconnect") refreshSocketSession();
     });
@@ -91,6 +98,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
         useChatStore.getState();
       if (get().socket !== socket) return;
       receiveMessages([message], useAuthStore.getState().user?._id);
+      scheduleSync(conversation._id);
       if (conversations.some(({ _id }) => _id === conversation._id)) {
         updateConversation({ ...conversation, unreadCounts });
       } else if (!channelGroupId) {
@@ -105,16 +113,20 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     socket.on("message-receipts", (event: MessageReceiptsChanged) => {
-      if (get().socket === socket && canReceiveConversation(event.conversationId))
+      if (get().socket === socket && canReceiveConversation(event.conversationId)) {
         useMessageReceiptStore.getState().apply(event.receipts, event.conversationId);
+        scheduleSync(event.conversationId);
+      }
     });
 
     socket.on("read-message", (receipt: ReadReceipt) => {
       useChatStore.getState().applyReadReceipt(receipt);
+      scheduleSync(receipt.conversationId);
     });
 
     socket.on("message-updated", ({ message }: { message: Message }) => {
       useChatStore.getState().applyMessageUpdate(message);
+      scheduleSync(message.conversationId);
     });
 
     socket.on("conversation-created", ({ conversationId }: { conversationId: string }) => {
@@ -125,6 +137,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     socket.on("group-updated", (change: GroupChange) => {
+      scheduleSync(change.conversationId);
       const { conversations, refreshGroup } = useChatStore.getState();
       if (!change.groupId || conversations.some(({ _id }) => _id === change.conversationId)) void refreshGroup(change);
     });

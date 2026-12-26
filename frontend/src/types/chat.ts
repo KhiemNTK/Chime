@@ -164,6 +164,18 @@ export interface MessageContext {
   messages: Message[];
 }
 
+export interface ConversationSyncPage {
+  mode: "snapshot" | "delta";
+  cursor: string;
+  hasMore: boolean;
+  conversation: Conversation;
+  messages: Message[];
+  updates: Message[];
+  receipts: MessageReceiptSummary[];
+  nextHistoryCursor?: string | null;
+  stateChanged: boolean;
+}
+
 export interface PendingMessage {
   clientMessageId: string;
   conversationId: string;

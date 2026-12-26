@@ -9,7 +9,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { useSocketStore } from "@/stores/useSocketStore";
 import { lazy, Suspense, useEffect } from "react";
 import VoiceCallDialog from "@/components/chat/VoiceCallDialog";
-import { syncMessageOutbox } from "@/stores/useChatStore";
+import { syncMessageOutbox, useChatStore } from "@/stores/useChatStore";
 import { flushMessageReceipts } from "@/lib/messageReceipts";
 
 const ModerationPage = lazy(() => import("@/pages/ModerationPage"));
@@ -40,6 +40,23 @@ function App() {
     window.addEventListener("online", sendQueued);
     return () => window.removeEventListener("online", sendQueued);
   }, [accessToken, userId]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const catchUp = () => {
+      const state = useChatStore.getState();
+      if (navigator.onLine && document.visibilityState === "visible" && state.activeConversationId)
+        void state.syncConversation(state.activeConversationId);
+    };
+    const interval = window.setInterval(catchUp, 20_000);
+    document.addEventListener("visibilitychange", catchUp);
+    window.addEventListener("online", catchUp);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", catchUp);
+      window.removeEventListener("online", catchUp);
+    };
+  }, [accessToken]);
 
   return (
     <>

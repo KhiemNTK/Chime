@@ -1,3 +1,7 @@
+import { chatSyncCache, type ChatCheckpoint } from "@/lib/chatSyncCache";
+import { mergeChatSync } from "@/lib/mergeChatSync";
+import { receiveMessages } from "@/lib/messageReceipts";
+import { useMessageReceiptStore } from "@/stores/useMessageReceiptStore";
 import { resetMessageReceipts, forgetConversationReceipts } from "@/lib/messageReceipts";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -9,8 +13,11 @@ import { useAuthStore } from "./useAuthStore";
 import { isTemporaryHttpError } from "@/lib/httpErrors";
 import { messageOutbox, type OfflineMessage } from "@/lib/messageOutbox";
 import { toast } from "sonner";
-import { applyMessageUpdates, appendMessage, clearConfirmedMessages, compareConversations, compareMessages, deduplicateDirectConversations, filterValidConversations, getMessageSyncAnchor, messagePreview, updateMessageState } from "@/lib/chat.utils";
+import { applyMessageUpdates, appendMessage, clearConfirmedMessages, compareConversations, compareMessages, deduplicateDirectConversations, filterValidConversations, messagePreview, updateMessageState } from "@/lib/chat.utils";
 
+const syncRequests = new Map<string, { promise: Promise<void>; controller: AbortController }>();
+const syncFailures = new Set<string>();
+let cacheWarningShown = false;
 let conversationRequest: Promise<void> | undefined;
 let refreshQueued = false;
 let historyGeneration = 0;
@@ -217,6 +224,7 @@ export const useChatStore = create<ChatState>()(
       conversationPageLoading: false,
       conversationPageError: false,
       messageLoading: false,
+      syncStatus: "idle",
 
       setActiveConversation: (id) => set({ activeConversationId: id, initialMessageContext: undefined }),
 
@@ -239,11 +247,14 @@ export const useChatStore = create<ChatState>()(
             initialMessageContext: context && { conversationId: conversation._id, context },
           };
         });
-        if (!get().messages[conversation._id])
-          void get().fetchMessages(conversation._id);
+        void get().syncConversation(conversation._id);
       },
 
       reset: () => {
+        for (const request of syncRequests.values()) request.controller.abort();
+        syncRequests.clear();
+        syncFailures.clear();
+        cacheWarningShown = false;
         resetMessageReceipts();
         historyGeneration += 1;
         conversationGeneration += 1;
@@ -259,6 +270,7 @@ export const useChatStore = create<ChatState>()(
           messages: {},
           activeConversationId: null,
           initialMessageContext: undefined,
+          syncStatus: "idle",
           outgoingMessages: {},
           messageUpdates: {},
           convoLoading: false,
@@ -381,8 +393,12 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const messages = { ...state.messages };
           for (const id of removed) {
+            syncFailures.delete(id);
+            syncRequests.get(id)?.controller.abort();
             delete messages[id];
             forgetConversationReceipts(id);
+            const userId = useAuthStore.getState().user?._id;
+            if (userId) void chatSyncCache.remove(userId, id).catch(() => {});
           }
           for (const pending of Object.values(state.outgoingMessages)) {
             if (removed.has(pending.conversationId)) forgetPending(pending);
@@ -430,72 +446,142 @@ export const useChatStore = create<ChatState>()(
         }
       },
 
-      syncAfterConnect: async (anchor) => {
-        const generation = ++historyGeneration;
-        const { activeConversationId, messages, fetchConversations } = get();
-        const activePage = activeConversationId ? messages[activeConversationId] : undefined;
-        // The other threads will reload from the newest page when opened.
-        set({
-          messages: activeConversationId && activePage ? { [activeConversationId]: activePage } : {},
-          messageLoading: false,
-        });
-        const conversationSync = fetchConversations(true);
-        if (!activeConversationId) return conversationSync;
-        const activeConversationSync = get().fetchConversation(activeConversationId);
-
+      syncConversation: (id) => {
+        const existing = syncRequests.get(id);
+        if (existing) return existing.promise;
         const userId = useAuthStore.getState().user?._id;
-        const lastCachedId = anchor.conversationId === activeConversationId
-          ? anchor.lastMessageId
-          : getMessageSyncAnchor(activePage);
-        const fetched: Message[] = [];
-        let cursor: string | null | undefined;
-        let reachedCache = false;
-        try {
-          if (get().conversations.some(({ _id, type }) => _id === activeConversationId && type === "group")) {
-            await activeConversationSync;
-            if (!hasGroupAccess(activeConversationId, get().conversations)) return;
+        if (!userId) return Promise.resolve();
+        const generation = historyGeneration;
+        const controller = new AbortController();
+        const valid = () => generation === historyGeneration && useAuthStore.getState().user?._id === userId &&
+          hasGroupAccess(id, get().conversations) && !controller.signal.aborted;
+        set({ syncStatus: "syncing" });
+        const task = (async () => {
+          let checkpoint: ChatCheckpoint | undefined;
+          try { checkpoint = await chatSyncCache.get(userId, id); } catch { /* Online sync can recover without a cache. */ }
+          if (!valid()) return;
+          if (checkpoint && !get().messages[id] && (!navigator.onLine || !useAuthStore.getState().accessToken)) {
+            set((state) => ({
+              conversations: mergeConversations([...state.conversations, checkpoint!.conversation], state.activeConversationId),
+              messages: { ...state.messages, [id]: {
+                items: checkpoint!.messages, nextCursor: checkpoint!.nextHistoryCursor,
+                hasMore: !!checkpoint!.nextHistoryCursor,
+              } },
+            }));
           }
-          do {
-            const page = await chatService.fetchMessages(activeConversationId, cursor ?? undefined);
-            fetched.push(...page.messages);
-            cursor = page.cursor;
-            reachedCache = !!lastCachedId && page.messages.some((message) => message._id === lastCachedId);
-          } while (cursor && lastCachedId && !reachedCache);
-
-          if (generation !== historyGeneration || useAuthStore.getState().user?._id !== userId ||
-              !hasGroupAccess(activeConversationId, get().conversations)) return;
-          set((state) => {
-            const current = state.messages[activeConversationId];
-            const byId = new Map<string, Message>(fetched.map((message) => [message._id, {
-              ...applyMessageUpdates(message, state.messageUpdates),
-              isOwn: message.senderId === userId,
-            }]));
-            const newestFetched = fetched.reduce<Message | undefined>((newest, message) =>
-              !newest || compareMessages(message, newest) > 0 ? message : newest, undefined);
-            for (const message of current?.items ?? []) {
-              if (!byId.has(message._id) && (!newestFetched || compareMessages(message, newestFetched) > 0)) {
-                byId.set(message._id, applyMessageUpdates(message, state.messageUpdates));
+          if (!navigator.onLine || !useAuthStore.getState().accessToken) return;
+          try {
+            let more = true;
+            while (more && valid()) {
+              const before = get().conversations.find(({ _id }) => _id === id);
+              const page = await chatService.syncConversation(id, checkpoint?.cursor, controller.signal);
+              if (!valid()) return;
+              const current = get().messages[id];
+              if (checkpoint && current) checkpoint = { ...checkpoint, messages: current.items, nextHistoryCursor: current.nextCursor ?? null };
+              const next = mergeChatSync(userId, page, checkpoint, current?.items);
+              if (get().activeConversationId === id) next.lastAccessedAt = Date.now();
+              try { await chatSyncCache.put(next, valid, checkpoint?.cursor); } catch {
+                if (!cacheWarningShown && valid()) {
+                  cacheWarningShown = true;
+                  toast.warning("Offline history could not be saved on this device.");
+                }
               }
+              if (!valid()) return;
+              set((state) => {
+                const live = state.conversations.find(({ _id }) => _id === id);
+                const newer = live && live !== before &&
+                  ((live.messageSequence ?? 0) > (page.conversation.messageSequence ?? 0) ||
+                  groupRevision(live) > groupRevision(page.conversation));
+                let conversation = newer ? live : page.conversation;
+                if (!newer && live && live !== before &&
+                    live.lastMessage?._id === conversation.lastMessage?._id &&
+                    groupRevision(live) === groupRevision(conversation)) {
+                  conversation = {
+                    ...conversation,
+                    seenBy: [...new Set([...conversation.seenBy, ...live.seenBy].map(
+                      (reader) => typeof reader === "string" ? reader : reader._id,
+                    ))],
+                    unreadCounts: {
+                      ...conversation.unreadCounts,
+                      [userId]: Math.min(conversation.unreadCounts[userId] ?? 0, live.unreadCounts[userId] ?? 0),
+                    },
+                  };
+                }
+                const items = new Map(next.messages.map((message) => [message._id, message]));
+                for (const message of state.messages[id]?.items ?? []) {
+                  const previous = items.get(message._id);
+                  if ((previous && (message.revision ?? 0) > (previous.revision ?? 0)) ||
+                      (!previous && (message.sequence ?? 0) > (page.conversation.messageSequence ?? 0))) items.set(message._id, message);
+                }
+                return {
+                  conversations: mergeConversations([...state.conversations.filter((item) => item._id !== id), conversation], state.activeConversationId),
+                  messages: { ...state.messages, [id]: {
+                    items: [...items.values()].sort(compareMessages), nextCursor: next.nextHistoryCursor,
+                    hasMore: !!next.nextHistoryCursor,
+                  } },
+                  outgoingMessages: confirmPending(state.outgoingMessages, page.messages),
+                };
+              });
+              for (const update of page.updates) get().applyMessageUpdate(update);
+              receiveMessages(page.messages, userId);
+              useMessageReceiptStore.getState().apply(page.receipts, id);
+              if (page.stateChanged) {
+                window.dispatchEvent(new CustomEvent("chime-sync-state-changed", { detail: id }));
+                if (!page.conversation.channel) {
+                  const children = (await chatSyncCache.list(userId).catch(() => []))
+                    .filter((child) => String(child.conversation.channel?.groupId) === id);
+                  if (!valid()) return;
+                  for (let start = 0; start < children.length && valid(); start += 2) {
+                    await Promise.all(children.slice(start, start + 2).map(
+                      (child) => get().syncConversation(child.conversationId),
+                    ));
+                  }
+                }
+              }
+              checkpoint = next;
+              more = page.hasMore;
             }
-
-            const nextCursor = cursor;
-            return {
-              outgoingMessages: confirmPending(state.outgoingMessages, fetched),
-              messages: {
-                ...state.messages,
-                [activeConversationId]: {
-                  items: [...byId.values()].sort(compareMessages),
-                  nextCursor,
-                  hasMore: !!nextCursor,
-                },
-              },
-            };
+            syncFailures.delete(id);
+          } catch (error) {
+            if (!valid()) return;
+            if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) {
+              const current = get().conversations.find((item) => item._id === id);
+              get().removeGroupAccess({ conversationId: id, revision: groupRevision(current), groupId: current?.channel?.groupId });
+              await chatSyncCache.remove(userId, id).catch(() => {});
+              syncFailures.delete(id);
+            } else {
+              syncFailures.add(id);
+              console.error("Conversation sync failed", error);
+            }
+          }
+        })().finally(() => {
+          if (syncRequests.get(id)?.promise !== task) return;
+          syncRequests.delete(id);
+          if (generation === historyGeneration) set({
+            syncStatus: syncRequests.size ? "syncing" : !navigator.onLine || !useAuthStore.getState().accessToken ? "offline" : syncFailures.size ? "error" : "idle",
           });
-        } catch (error) {
-          console.error("Failed to catch up after reconnect", error);
-        } finally {
-          await Promise.all([conversationSync, activeConversationSync]);
+        });
+        syncRequests.set(id, { promise: task, controller });
+        return task;
+      },
+
+      syncAfterConnect: async () => {
+        ++historyGeneration;
+        for (const request of syncRequests.values()) request.controller.abort();
+        syncRequests.clear();
+        const userId = useAuthStore.getState().user?._id;
+        if (!userId) return;
+        const generation = historyGeneration;
+        const cached = await chatSyncCache.list(userId).catch(() => []);
+        if (generation !== historyGeneration || useAuthStore.getState().user?._id !== userId) return;
+        const ids = [...new Set([get().activeConversationId, ...Object.keys(get().messages), ...cached.map((item) => item.conversationId)].filter((id): id is string => !!id))];
+        await get().fetchConversations(true);
+        for (let start = 0; start < ids.length && generation === historyGeneration; start += 2) {
+          await Promise.all(ids.slice(start, start + 2).map((id) => get().syncConversation(id)));
         }
+        if (generation === historyGeneration && !syncRequests.size) set({
+          syncStatus: !navigator.onLine ? "offline" : syncFailures.size ? "error" : "idle",
+        });
       },
 
       fetchMessages: async (conversationId) => {
@@ -553,6 +639,12 @@ export const useChatStore = create<ChatState>()(
               },
             };
           });
+          const checkpoint = user && await chatSyncCache.get(user._id, convoId).catch(() => undefined);
+          const currentPage = get().messages[convoId];
+          if (checkpoint && currentPage) await chatSyncCache.put({
+            ...checkpoint, messages: currentPage.items, nextHistoryCursor: currentPage.nextCursor ?? null,
+            savedAt: Date.now(), lastAccessedAt: Date.now(),
+          }, () => generation === historyGeneration && useAuthStore.getState().user?._id === user?._id && hasGroupAccess(convoId, get().conversations), checkpoint.cursor).catch(() => {});
         } catch (error) {
           console.error("Error when calling fetchMessages in store", error);
         } finally {

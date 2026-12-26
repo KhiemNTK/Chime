@@ -87,15 +87,20 @@ export default function GroupChannels({ conversation }: { conversation: Conversa
     const onGroup = (change: { conversationId: string }) => {
       if (change.conversationId === groupId) load();
     };
+    const onSyncState = (event: Event) => {
+      if (event instanceof CustomEvent && [groupId, conversation._id].includes(event.detail)) load();
+    };
+    window.addEventListener("chime-sync-state-changed", onSyncState);
     socket?.on("new-message", onNew).on("read-message", onRead).on("channels-changed", onDirectory)
       .on("group-updated", onGroup).on("chat-ready", onReady);
     return () => {
       pending.current?.abort();
+      window.removeEventListener("chime-sync-state-changed", onSyncState);
       selection.current?.abort();
       socket?.off("new-message", onNew).off("read-message", onRead).off("channels-changed", onDirectory)
         .off("group-updated", onGroup).off("chat-ready", onReady);
     };
-  }, [groupId, load, socket, userId]);
+  }, [conversation._id, groupId, load, socket, userId]);
 
   const choose = async (id: string) => {
     if (id === conversation._id) return;

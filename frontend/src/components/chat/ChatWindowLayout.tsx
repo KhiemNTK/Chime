@@ -23,6 +23,9 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
   const permissions = useLoadConversationPermissions(conversation._id, conversation.channel?.groupId);
   const messagePage = useChatStore((state) => state.messages[conversation._id]);
   const loading = useChatStore((state) => state.messageLoading);
+  const syncing = useChatStore((state) => state.syncStatus === "syncing");
+  const syncConversation = useChatStore((state) => state.syncConversation);
+  useEffect(() => { void syncConversation(conversation._id); }, [conversation._id, syncConversation]);
   const [context, setContext] = useState<MessageContext | null>(initialContext ?? null);
   const [reply, setReply] = useState<Message>();
   const socket = useSocketStore((state) => state.socket);
@@ -75,13 +78,18 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
     const refresh = () => {
       void openContext(contextId);
     };
+    const synced = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === conversation._id) refresh();
+    };
     socket.on("chat-ready", refresh);
+    window.addEventListener("chime-sync-state-changed", synced);
     return () => {
       socket.off("chat-ready", refresh);
+      window.removeEventListener("chime-sync-state-changed", synced);
     };
-  }, [contextId, openContext, socket]);
+  }, [contextId, conversation._id, openContext, socket]);
 
-  if (loading && !messagePage && !context) {
+  if ((loading || syncing) && !messagePage && !context) {
     return <ChatWindowSkeleton />;
   }
 

@@ -48,6 +48,7 @@ export interface ChatState {
   conversationPageLoading: boolean;
   conversationPageError: boolean;
   messageLoading: boolean;
+  syncStatus: "idle" | "syncing" | "offline" | "error";
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
@@ -58,7 +59,8 @@ export interface ChatState {
   removeGroupAccess: (change: GroupChange) => void;
   loadMoreConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
-  syncAfterConnect: (anchor: { conversationId: string | null; lastMessageId?: string }) => Promise<void>;
+  syncAfterConnect: () => Promise<void>;
+  syncConversation: (id: string) => Promise<void>;
   markAsSeen: (conversationId: string, lastMessageId: string) => Promise<void>;
   applyReadReceipt: (receipt: ReadReceipt) => void;
   queueMessage: (conversation: Conversation, content: string, file?: File, replyToId?: string) => boolean;
