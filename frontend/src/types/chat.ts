@@ -100,6 +100,7 @@ export interface MessageReply {
 }
 
 export interface Message {
+  receipts?: MessageReceiptSummary;
   _id: string;
   conversationId: string;
   senderId: string;
@@ -117,6 +118,16 @@ export interface Message {
   updatedAt?: string | null;
   createdAt: string;
   isOwn?: boolean;
+}
+
+export interface MessageReceiptSummary {
+  messageId: string;
+  deliveredTo: string[];
+  readBy: string[];
+}
+export interface MessageReceiptsChanged {
+  conversationId: string;
+  receipts: MessageReceiptSummary[];
 }
 
 export interface MessageSearchPage {

@@ -1,3 +1,5 @@
+import { useMessageRead } from "@/hooks/useMessageRead";
+import { useMessageReceiptStore, mergeMessageReceipts } from "@/stores/useMessageReceiptStore";
 import { cn, formatMessageTime } from "@/lib/utils";
 import type { Conversation, Message, Participant } from "@/types/chat";
 import UserAvatar from "./UserAvatar";
@@ -13,7 +15,6 @@ interface MessageItemProps {
   index: number;
   messages: Message[];
   selectedConvo: Conversation;
-  lastMessageStatus?: "delivered" | "seen";
   onReply: (message: Message) => void;
   onOpenContext: (messageId: string) => void;
 }
@@ -23,10 +24,18 @@ const MessageItem = ({
   index,
   messages,
   selectedConvo,
-  lastMessageStatus,
   onReply,
   onOpenContext,
 }: MessageItemProps) => {
+  const readRef = useMessageRead(message);
+  const liveReceipt = useMessageReceiptStore((state) => state.receipts[message._id]);
+  const receipt = liveReceipt ? mergeMessageReceipts(message.receipts, liveReceipt) : message.receipts;
+  const readBy = receipt?.readBy.filter((id) => id !== message.senderId) ?? [];
+  const deliveredTo = receipt?.deliveredTo.filter((id) => id !== message.senderId) ?? [];
+  const legacyRead = message._id === selectedConvo.lastMessage?._id && (selectedConvo.seenBy ?? []).some(
+    (reader) => (typeof reader === "string" ? reader : reader._id) !== message.senderId,
+  );
+  const status = readBy.length || legacyRead ? "Read" : deliveredTo.length ? "Delivered" : "Sent";
   // messages is ordered newest at index 0, oldest at the end.
   const prev = index + 1 < messages.length ? messages[index + 1] : undefined; // older message
   const next = index > 0 ? messages[index - 1] : undefined; // newer message
@@ -50,7 +59,7 @@ const MessageItem = ({
   const reply = message.replyTo;
 
   return (
-    <div className="flex flex-col w-full">
+    <div ref={readRef} className="flex flex-col w-full">
       {/* time */}
       {isShowTime && (
         <span className="flex justify-center text-xs text-muted-foreground px-1">
@@ -154,20 +163,18 @@ const MessageItem = ({
           </div>
 
           {/* seen/ delivered */}
-          {lastMessageStatus &&
-            message.isOwn &&
-            !message.deletedAt &&
-            message._id === selectedConvo.lastMessage?._id && (
+          {message.isOwn && !message.deletedAt && (
               <Badge
+                title={readBy.length ? `Read by ${readBy.length}` : deliveredTo.length ? `Received by ${deliveredTo.length}` : "Saved by server"}
                 variant="outline"
                 className={cn(
                   "text-xs px-1.5 py-0.5 h-4 border-0",
-                  lastMessageStatus === "seen"
+                  status === "Read"
                     ? "bg-primary/20 text-primary"
                     : "bg-muted text-muted-foreground",
                 )}
               >
-                {lastMessageStatus === "seen" ? "Seen" : "Sent"}
+                {status}
               </Badge>
             )}
         </div>

@@ -1,3 +1,4 @@
+import { resetMessageReceipts, forgetConversationReceipts } from "@/lib/messageReceipts";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ChatState } from "@/types/store";
@@ -31,6 +32,9 @@ const isAccessible = (conversation: Conversation) =>
 const hasGroupAccess = (conversationId: string, conversations: Conversation[]) =>
   !revokedGroups.has(conversationId) ||
   conversations.some((item) => item._id === conversationId && isAccessible(item));
+
+export const canReceiveConversation = (conversationId: string) =>
+  hasGroupAccess(conversationId, useChatStore.getState().conversations);
 
 const mergeConversations = (items: Conversation[], activeId: string | null) => {
   const unique = [...new Map(items.filter(isAccessible).map((item) => [item._id, item])).values()];
@@ -240,6 +244,7 @@ export const useChatStore = create<ChatState>()(
       },
 
       reset: () => {
+        resetMessageReceipts();
         historyGeneration += 1;
         conversationGeneration += 1;
         outboxGeneration += 1;
@@ -375,7 +380,10 @@ export const useChatStore = create<ChatState>()(
         }
         set((state) => {
           const messages = { ...state.messages };
-          for (const id of removed) delete messages[id];
+          for (const id of removed) {
+            delete messages[id];
+            forgetConversationReceipts(id);
+          }
           for (const pending of Object.values(state.outgoingMessages)) {
             if (removed.has(pending.conversationId)) forgetPending(pending);
           }

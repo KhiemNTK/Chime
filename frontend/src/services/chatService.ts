@@ -1,3 +1,5 @@
+import { receiveMessages } from "@/lib/messageReceipts";
+import { useAuthStore } from "@/stores/useAuthStore";
 import api from "@/lib/axios";
 import axios from "axios";
 import type {
@@ -53,20 +55,24 @@ export const chatService = {
   },
 
   async fetchMessages(id: string, cursor?: string) {
+    const userId = useAuthStore.getState().user?._id;
     const res = await api.get<{
       messages: Message[];
       nextCursor: string | null;
     }>(`/conversations/${id}/messages`, {
       params: { limit: pageLimit, cursor },
     });
+    receiveMessages(res.data.messages, userId);
     return { messages: res.data.messages, cursor: res.data.nextCursor };
   },
 
   async searchMessages(id: string, q: string, cursor: string | undefined, signal: AbortSignal) {
+    const userId = useAuthStore.getState().user?._id;
     const { data } = await api.get<MessageSearchPage>(`/conversations/${id}/messages/search`, {
       params: { q, cursor },
       signal,
     });
+    receiveMessages(data.messages, userId);
     return data;
   },
 
@@ -80,10 +86,12 @@ export const chatService = {
   },
 
   async fetchMessageContext(id: string, messageId: string, signal: AbortSignal) {
+    const userId = useAuthStore.getState().user?._id;
     const { data } = await api.get<MessageContext>(
       `/conversations/${id}/messages/${messageId}/context`,
       { signal },
     );
+    receiveMessages(data.messages, userId);
     return data;
   },
 

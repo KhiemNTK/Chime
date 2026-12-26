@@ -10,6 +10,7 @@ import { useSocketStore } from "@/stores/useSocketStore";
 import { lazy, Suspense, useEffect } from "react";
 import VoiceCallDialog from "@/components/chat/VoiceCallDialog";
 import { syncMessageOutbox } from "@/stores/useChatStore";
+import { flushMessageReceipts } from "@/lib/messageReceipts";
 
 const ModerationPage = lazy(() => import("@/pages/ModerationPage"));
 const FeedPage = lazy(() => import("@/pages/FeedPage"));
@@ -34,7 +35,7 @@ function App() {
 
   useEffect(() => {
     if (!userId) return;
-    const sendQueued = () => { void syncMessageOutbox(true); };
+    const sendQueued = () => { void syncMessageOutbox(true); void flushMessageReceipts(); };
     sendQueued();
     window.addEventListener("online", sendQueued);
     return () => window.removeEventListener("online", sendQueued);

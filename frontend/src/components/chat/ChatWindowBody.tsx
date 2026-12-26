@@ -32,12 +32,6 @@ const ChatWindowBody = ({ onReply, onOpenContext }: {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const latestMessage = reversedMessages[0];
-  const lastMessageStatus = latestMessage && selectedConvo?.seenBy?.some((reader) => {
-    const readerId = typeof reader === "string" ? reader : reader._id;
-    return readerId !== latestMessage.senderId;
-  }) ? "seen" : "delivered";
-
   // scroll to bottom when load convo or new message is added
   useLayoutEffect(() => {
     if (!messagesEndRef.current) return;
@@ -158,7 +152,6 @@ const ChatWindowBody = ({ onReply, onOpenContext }: {
               index={index}
               messages={reversedMessages}
               selectedConvo={selectedConvo}
-              lastMessageStatus={lastMessageStatus}
               onReply={onReply}
               onOpenContext={onOpenContext}
             />

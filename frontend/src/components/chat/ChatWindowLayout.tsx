@@ -1,6 +1,5 @@
 import { ConversationPermissionsContext, useLoadConversationPermissions } from "@/hooks/useConversationPermissions";
 import { useChatStore } from "@/stores/useChatStore";
-import { useAuthStore } from "@/stores/useAuthStore";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import { SidebarInset } from "@/components/ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
@@ -24,8 +23,6 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
   const permissions = useLoadConversationPermissions(conversation._id, conversation.channel?.groupId);
   const messagePage = useChatStore((state) => state.messages[conversation._id]);
   const loading = useChatStore((state) => state.messageLoading);
-  const markAsSeen = useChatStore((state) => state.markAsSeen);
-  const userId = useAuthStore((state) => state.user?._id);
   const [context, setContext] = useState<MessageContext | null>(initialContext ?? null);
   const [reply, setReply] = useState<Message>();
   const socket = useSocketStore((state) => state.socket);
@@ -83,27 +80,6 @@ const ActiveChatWindow = ({ conversation, initialContext }: {
       socket.off("chat-ready", refresh);
     };
   }, [contextId, openContext, socket]);
-
-  const lastMessage = messagePage?.items.at(-1);
-  const unreadCount = userId ? (conversation.unreadCounts?.[userId] ?? 0) : 0;
-  const alreadySeen = conversation.seenBy?.some(
-    (reader) => (typeof reader === "string" ? reader : reader._id) === userId,
-  );
-  const visibleMessageId =
-    !context &&
-    !loading &&
-    userId &&
-    lastMessage &&
-    lastMessage._id === conversation.lastMessage?._id &&
-    (unreadCount > 0 || (!lastMessage.isOwn && !alreadySeen))
-      ? lastMessage._id
-      : undefined;
-
-  useEffect(() => {
-    if (visibleMessageId) {
-      void markAsSeen(conversation._id, visibleMessageId);
-    }
-  }, [conversation._id, markAsSeen, visibleMessageId]);
 
   if (loading && !messagePage && !context) {
     return <ChatWindowSkeleton />;

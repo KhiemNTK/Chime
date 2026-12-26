@@ -1,9 +1,12 @@
+import { receiveMessages, flushMessageReceipts } from "@/lib/messageReceipts";
+import { useMessageReceiptStore } from "@/stores/useMessageReceiptStore";
+import type { MessageReceiptsChanged } from "@/types/chat";
 import { create } from "zustand";
 import { io, type Socket } from "socket.io-client";
 import { useAuthStore } from "./useAuthStore";
 import { authService } from "@/services/authService";
 import type { SocketState } from "@/types/store";
-import { syncMessageOutbox, useChatStore } from "./useChatStore";
+import { canReceiveConversation, syncMessageOutbox, useChatStore } from "./useChatStore";
 import { bindVoiceCalls } from "./useVoiceCallStore";
 import { getMessageSyncAnchor } from "@/lib/chat.utils";
 import type { Conversation, GroupChange, Message, ReadReceipt } from "@/types/chat";
@@ -36,6 +39,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     set({ socket });
 
     socket.on("chat-ready", () => {
+      void flushMessageReceipts();
       const current = useAuthStore.getState();
       const token = current.accessToken;
       if (token) void authService.fetchMe(token).then((user) => {
@@ -85,6 +89,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     }) => {
       const { activeConversationId, conversations, messages, outgoingMessages, addMessage, updateConversation, fetchConversation } =
         useChatStore.getState();
+      if (get().socket !== socket) return;
+      receiveMessages([message], useAuthStore.getState().user?._id);
       if (conversations.some(({ _id }) => _id === conversation._id)) {
         updateConversation({ ...conversation, unreadCounts });
       } else if (!channelGroupId) {
@@ -96,6 +102,11 @@ export const useSocketStore = create<SocketState>((set, get) => ({
           (message.clientMessageId && outgoingMessages[message.clientMessageId])) {
         void addMessage(message);
       }
+    });
+
+    socket.on("message-receipts", (event: MessageReceiptsChanged) => {
+      if (get().socket === socket && canReceiveConversation(event.conversationId))
+        useMessageReceiptStore.getState().apply(event.receipts, event.conversationId);
     });
 
     socket.on("read-message", (receipt: ReadReceipt) => {
